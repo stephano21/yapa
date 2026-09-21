@@ -4,6 +4,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   FlatList,
   TouchableOpacity,
@@ -13,19 +14,41 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { Plus, Pencil, Ruler, Trash2, X } from 'lucide-react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { Plus, Pencil, Ruler, Trash2, X, ImagePlus, Package } from 'lucide-react-native';
 import { productosRepo, type Producto } from '../database/repositories/productosRepo';
 import { unidadesRepo, type UnidadMedida } from '../database/repositories/unidadesRepo';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth, PulseAuthError } from '../context/AuthContext';
+import { uploadFile, mimeTypeFromUri } from '../api/pulseFiles';
+import { setProductoImagen } from '../api/pulseProductos';
 import type { ColorPalette } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
 type FormMode = 'crear' | 'editar';
 
+async function pickImage(): Promise<{ uri: string; mimeType: string } | null> {
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) {
+    Alert.alert('Permiso necesario', 'Yapa necesita acceso a tus fotos para poder ponerle imagen al producto.');
+    return null;
+  }
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: 0.8,
+  });
+  if (result.canceled || result.assets.length === 0) return null;
+  const asset = result.assets[0];
+  return { uri: asset.uri, mimeType: asset.mimeType ?? mimeTypeFromUri(asset.uri) };
+}
+
 export default function InventarioScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { accessToken } = useAuth();
 
   const [productos, setProductos] = useState<Producto[]>([]);
   const [unidadesMedida, setUnidadesMedida] = useState<UnidadMedida[]>([]);
@@ -33,6 +56,8 @@ export default function InventarioScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [mode, setMode] = useState<FormMode>('crear');
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingProducto, setEditingProducto] = useState<Producto | null>(null);
+  const [subiendoImagen, setSubiendoImagen] = useState(false);
   const [nombre, setNombre] = useState('');
   const [precioVenta, setPrecioVenta] = useState('');
   const [precioCosto, setPrecioCosto] = useState('');
@@ -74,6 +99,7 @@ export default function InventarioScreen() {
   const abrirCrear = () => {
     setMode('crear');
     setEditingId(null);
+    setEditingProducto(null);
     setNombre('');
     setPrecioVenta('');
     setPrecioCosto('');
@@ -84,6 +110,7 @@ export default function InventarioScreen() {
   const abrirEditar = (p: Producto) => {
     setMode('editar');
     setEditingId(p.id);
+    setEditingProducto(p);
     setNombre(p.nombre);
     setPrecioVenta(String(p.precioVenta));
     const factor = getFactor();
@@ -91,6 +118,24 @@ export default function InventarioScreen() {
     setStock(String(p.stock / factor)); // stock en unidades seleccionadas
     setModalVisible(true);
   };
+
+  const onCambiarImagen = useCallback(async () => {
+    if (!accessToken || !editingProducto?.remoteId) return;
+    const picked = await pickImage();
+    if (!picked) return;
+    setSubiendoImagen(true);
+    try {
+      const uploaded = await uploadFile(accessToken, picked.uri, picked.mimeType);
+      const actualizado = await setProductoImagen(accessToken, editingProducto.remoteId, uploaded.id);
+      await productosRepo.setImagenLocal(editingProducto.id, uploaded.id, actualizado.imagen_url);
+      setEditingProducto((prev) => (prev ? { ...prev, imagenFileId: uploaded.id, imagenUrl: actualizado.imagen_url } : prev));
+      cargar();
+    } catch (e) {
+      Alert.alert('Imagen', e instanceof PulseAuthError ? e.message : 'No se pudo subir la imagen.');
+    } finally {
+      setSubiendoImagen(false);
+    }
+  }, [accessToken, editingProducto, cargar]);
 
   const onCambiarUnidad = (newId: number) => {
     if (newId === unidadStockId) return;
@@ -173,6 +218,13 @@ export default function InventarioScreen() {
 
   const renderItem = ({ item }: { item: Producto }) => (
     <View style={styles.card}>
+      <View style={styles.cardImagen}>
+        {item.imagenUrl ? (
+          <Image source={{ uri: item.imagenUrl }} style={styles.cardImagenImg} />
+        ) : (
+          <Package size={20} color={colors.textoSuave} />
+        )}
+      </View>
       <View style={styles.cardBody}>
         <Text style={styles.cardNombre} numberOfLines={1}>
           {item.nombre}
@@ -238,6 +290,40 @@ export default function InventarioScreen() {
                 <X size={26} color={colors.texto} />
               </TouchableOpacity>
             </View>
+
+            {mode === 'editar' ? (
+              <View style={styles.imagenFila}>
+                <View style={styles.imagenPreview}>
+                  {editingProducto?.imagenUrl ? (
+                    <Image source={{ uri: editingProducto.imagenUrl }} style={styles.imagenPreviewImg} />
+                  ) : (
+                    <Package size={26} color={colors.textoSuave} />
+                  )}
+                </View>
+                <TouchableOpacity
+                  style={styles.btnCambiarImagen}
+                  onPress={() => void onCambiarImagen()}
+                  disabled={subiendoImagen || !editingProducto?.remoteId}
+                  activeOpacity={0.8}
+                >
+                  {subiendoImagen ? (
+                    <ActivityIndicator size="small" color={colors.verde} />
+                  ) : (
+                    <>
+                      <ImagePlus size={18} color={colors.texto} />
+                      <Text style={styles.btnCambiarImagenTexto}>
+                        {editingProducto?.imagenUrl ? 'Cambiar imagen' : 'Agregar imagen'}
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+                {!editingProducto?.remoteId && (
+                  <Text style={styles.imagenHint}>Se sincroniza y después podés ponerle imagen.</Text>
+                )}
+              </View>
+            ) : (
+              <Text style={styles.imagenHintCrear}>Guardá el producto primero para poder ponerle una imagen.</Text>
+            )}
 
             <Text style={styles.label}>Nombre</Text>
             <TextInput
@@ -436,6 +522,22 @@ function createStyles(colors: ColorPalette) {
     borderWidth: 1,
     borderColor: colors.borde,
   },
+  cardImagen: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    marginRight: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    backgroundColor: colors.fondo,
+    borderWidth: 1,
+    borderColor: colors.borde,
+  },
+  cardImagenImg: {
+    width: '100%',
+    height: '100%',
+  },
   cardBody: { flex: 1 },
   cardNombre: {
     fontSize: 18,
@@ -482,6 +584,52 @@ function createStyles(colors: ColorPalette) {
     fontSize: 20,
     fontWeight: '700',
     color: colors.texto,
+  },
+  imagenFila: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 4,
+  },
+  imagenPreview: {
+    width: 52,
+    height: 52,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    backgroundColor: colors.fondo,
+    borderWidth: 1,
+    borderColor: colors.borde,
+  },
+  imagenPreviewImg: {
+    width: '100%',
+    height: '100%',
+  },
+  btnCambiarImagen: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.borde,
+  },
+  btnCambiarImagenTexto: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.texto,
+  },
+  imagenHint: {
+    flex: 1,
+    fontSize: 11,
+    color: colors.textoSuave,
+  },
+  imagenHintCrear: {
+    fontSize: 12,
+    color: colors.textoSuave,
+    marginBottom: 4,
   },
   label: {
     fontSize: 14,

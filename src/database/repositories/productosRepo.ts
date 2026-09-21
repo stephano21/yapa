@@ -69,6 +69,14 @@ export const productosRepo = {
   getDirty: (): Promise<Producto[]> =>
     db.select().from(productos).where(and(eq(productos.tenantId, getCurrentTenantId()), eq(productos.dirty, 1))),
 
+  /** Guarda la imagen ya asociada en el servidor (PUT /v1/productos/{remoteId}/imagen) — no marca dirty, ya está sincronizada. */
+  setImagenLocal: (id: number, imagenFileId: string, imagenUrl: string | null): Promise<void> =>
+    db
+      .update(productos)
+      .set({ imagenFileId, imagenUrl })
+      .where(and(eq(productos.id, id), eq(productos.tenantId, getCurrentTenantId())))
+      .then(() => undefined),
+
   marcarSynced: (id: number, remoteId: string): Promise<void> =>
     db
       .update(productos)

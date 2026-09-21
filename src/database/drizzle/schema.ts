@@ -14,6 +14,10 @@ export const productos = sqliteTable('productos', {
   precioCosto: real('precio_costo').notNull().default(0),
   precioMinimo: real('precio_minimo'),
   stock: integer('stock').notNull().default(0),
+  /** Id del archivo en Pulse (StoredFile) — se asocia con PUT /v1/productos/{id}/imagen, no viaja en el push normal. */
+  imagenFileId: text('imagen_file_id'),
+  /** URL firmada cacheada del último pull (expira; se refresca solo con el próximo pull). */
+  imagenUrl: text('imagen_url'),
   remoteId: text('remote_id'),
   updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
   dirty: integer('dirty').notNull().default(1),

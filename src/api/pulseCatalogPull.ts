@@ -40,6 +40,8 @@ type PulledProducto = {
   precio_costo: number;
   precio_minimo: number | null;
   stock: number;
+  imagen_file_id: string | null;
+  imagen_url: string | null;
   updated_at: string;
 };
 
@@ -255,6 +257,8 @@ async function upsertProducto(item: PulledProducto): Promise<void> {
         precioCosto: item.precio_costo,
         precioMinimo: item.precio_minimo,
         stock: item.stock,
+        imagenFileId: item.imagen_file_id,
+        imagenUrl: item.imagen_url,
         updatedAt: item.updated_at,
         dirty: 0,
         pendingDelete: 0,
@@ -269,6 +273,8 @@ async function upsertProducto(item: PulledProducto): Promise<void> {
     precioCosto: item.precio_costo,
     precioMinimo: item.precio_minimo,
     stock: item.stock,
+    imagenFileId: item.imagen_file_id,
+    imagenUrl: item.imagen_url,
     remoteId: item.id,
     updatedAt: item.updated_at,
     dirty: 0,
