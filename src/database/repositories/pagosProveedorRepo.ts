@@ -1,7 +1,8 @@
 import { db } from '../drizzle/client';
 import { pagosProveedor } from '../drizzle/schema';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { getFechaHoraLocalParaDb } from '../../utils/dateLocal';
+import { getCurrentTenantId } from '../tenantContext';
 
 export type PagoProveedor = typeof pagosProveedor.$inferSelect;
 
@@ -42,6 +43,7 @@ export const pagosProveedorRepo = {
       .insert(pagosProveedor)
       .values({
         proveedorId: input.proveedorId,
+        tenantId: getCurrentTenantId(),
         monto: input.monto,
         metodoPago: input.metodoPago,
         fecha: getFechaHoraLocalParaDb(),
@@ -59,11 +61,12 @@ export const pagosProveedorRepo = {
     db
       .select()
       .from(pagosProveedor)
-      .where(eq(pagosProveedor.proveedorId, proveedorId))
+      .where(and(eq(pagosProveedor.proveedorId, proveedorId), eq(pagosProveedor.tenantId, getCurrentTenantId())))
       .orderBy(desc(pagosProveedor.fecha), desc(pagosProveedor.id)),
 
   /** Pagos de un día civil local (YYYY-MM-DD), con el nombre del proveedor. */
   getDelDia: async (fecha: string): Promise<PagoProveedorConNombre[]> => {
+    const tid = getCurrentTenantId();
     const rows = await db.all(sql`
       SELECT
         g.id,
@@ -77,7 +80,7 @@ export const pagosProveedorRepo = {
         g.comprobante_url
       FROM pagos_proveedor g
       LEFT JOIN proveedores p ON p.id = g.proveedor_id
-      WHERE date(g.fecha) = ${fecha}
+      WHERE date(g.fecha) = ${fecha} AND g.tenant_id = ${tid}
       ORDER BY g.fecha DESC
     `);
     return rows as PagoProveedorConNombre[];
@@ -85,10 +88,11 @@ export const pagosProveedorRepo = {
 
   /** Lo pagado a proveedores en un día: es lo que se resta del total vendido para sacar el neto. */
   getResumenPorFecha: async (fecha: string): Promise<ResumenPagosProveedor> => {
+    const tid = getCurrentTenantId();
     const rows = (await db.all(sql`
       SELECT monto, metodo_pago
       FROM pagos_proveedor
-      WHERE date(fecha) = ${fecha}
+      WHERE date(fecha) = ${fecha} AND tenant_id = ${tid}
     `)) as { monto: number; metodo_pago: string }[];
 
     const porMetodo: Record<string, number> = {};
@@ -101,14 +105,14 @@ export const pagosProveedorRepo = {
   },
 
   getDirty: (): Promise<PagoProveedor[]> =>
-    db.select().from(pagosProveedor).where(eq(pagosProveedor.dirty, 1)),
+    db.select().from(pagosProveedor).where(and(eq(pagosProveedor.tenantId, getCurrentTenantId()), eq(pagosProveedor.dirty, 1))),
 
   /** Guarda el id remoto de la foto una vez subida (así un reintento del push no la sube dos veces). */
   setComprobanteSubido: (id: number, fileId: string, url: string | null): Promise<void> =>
     db
       .update(pagosProveedor)
       .set({ comprobanteFileId: fileId, comprobanteUrl: url })
-      .where(eq(pagosProveedor.id, id))
+      .where(and(eq(pagosProveedor.id, id), eq(pagosProveedor.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   /** La foto local ya no existe (el sistema limpió el caché): se descarta para no bloquear el push. */
@@ -116,13 +120,13 @@ export const pagosProveedorRepo = {
     db
       .update(pagosProveedor)
       .set({ comprobanteUri: null })
-      .where(eq(pagosProveedor.id, id))
+      .where(and(eq(pagosProveedor.id, id), eq(pagosProveedor.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   marcarSynced: (id: number, remoteId: string): Promise<void> =>
     db
       .update(pagosProveedor)
       .set({ dirty: 0, remoteId, syncedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(pagosProveedor.id, id))
+      .where(and(eq(pagosProveedor.id, id), eq(pagosProveedor.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 };

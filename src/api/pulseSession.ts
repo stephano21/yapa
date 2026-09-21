@@ -10,13 +10,11 @@ import {
   type LoginSuccess,
 } from './pulseAuth';
 import { decodeJwtEmail, decodeJwtTenantId } from './httpUtils';
-import { hasAnyLocalData, resetLocalDatabase } from '../database/resetLocalDatabase';
+import { activateTenant } from '../database/tenantContext';
 
 const KEY_ACCESS = 'yapa_pulse_access_token';
 const KEY_REFRESH = 'yapa_pulse_refresh_token';
 const KEY_EMAIL = 'yapa_pulse_user_email';
-/** Tenant de la última sesión persistida en este dispositivo (sobrevive al logout, a propósito). */
-const KEY_TENANT = 'yapa_pulse_last_tenant_id';
 
 export type PulseSession = {
   accessToken: string | null;
@@ -40,36 +38,26 @@ export async function readStoredSession(): Promise<PulseSession> {
 }
 
 /**
- * Si el tenant de esta sesión no es el mismo que quedó guardado de la última vez en este
- * dispositivo, la base local (un solo negocio por instalación, sin columna tenant_id) todavía
- * tiene datos del negocio anterior: hay que vaciarla antes de que la app los muestre.
+ * Cada tabla local tiene `tenant_id`, así que activar un tenant nunca borra sus propios datos —
+ * solo hace que los repos (que filtran por `getCurrentTenantId()`) empiecen a ver los suyos, y de
+ * paso purga (LRU) otros tenants cacheados de más que ya no tengan cambios pendientes de enviar.
  */
-async function resetLocalDataIfTenantChanged(accessToken: string): Promise<void> {
+async function activateTenantFromToken(accessToken: string): Promise<void> {
   const tenantId = decodeJwtTenantId(accessToken);
   if (!tenantId) return;
   try {
-    const previousTenantId = await SecureStore.getItemAsync(KEY_TENANT);
-    if (previousTenantId) {
-      if (previousTenantId !== tenantId) {
-        await resetLocalDatabase();
-      }
-    } else if (await hasAnyLocalData()) {
-      // Instalación con caché de antes de este fix (o de un tenant que nunca quedó registrado):
-      // más seguro vaciar que arriesgarnos a mostrar datos de otro negocio.
-      await resetLocalDatabase();
-    }
+    await activateTenant(tenantId);
   } catch (e) {
-    // No dejamos que un problema leyendo/vaciando la base local (p. ej. corre antes de que las
-    // migraciones terminen) rompa el login — en el peor caso, el próximo login lo vuelve a intentar.
-    if (__DEV__) console.warn('[pulseSession] resetLocalDataIfTenantChanged falló:', e);
+    // No dejamos que un problema en la base local (p. ej. corre antes de que las migraciones
+    // terminen) rompa el login — en el peor caso, el próximo login/refresh lo vuelve a intentar.
+    if (__DEV__) console.warn('[pulseSession] activateTenantFromToken falló:', e);
   }
-  await SecureStore.setItemAsync(KEY_TENANT, tenantId);
 }
 
 export async function persistPulseSession(session: LoginSuccess, email: string | null): Promise<PulseSession> {
   const accessToken = normalizePulseAccessToken(session.access_token);
   const refreshToken = session.refresh_token.trim();
-  await resetLocalDataIfTenantChanged(accessToken);
+  await activateTenantFromToken(accessToken);
   await SecureStore.setItemAsync(KEY_ACCESS, accessToken);
   await SecureStore.setItemAsync(KEY_REFRESH, refreshToken);
   if (email) {

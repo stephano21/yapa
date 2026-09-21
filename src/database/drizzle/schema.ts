@@ -1,8 +1,14 @@
-import { sqliteTable, integer, real, text } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, integer, real, text, primaryKey } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+
+// Todas las tablas de negocio llevan `tenant_id`: un mismo dispositivo puede pasar por varias
+// cuentas/negocios (logout + login con otro tenant), y cada uno cachea su propio catálogo, ventas,
+// clientes, etc. sin pisar los de otro. Los repos SIEMPRE filtran/estampan por el tenant activo
+// (ver `../tenantContext`) — ninguna query de acá para abajo debería tocar la tabla sin ese filtro.
 
 export const productos = sqliteTable('productos', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   nombre: text('nombre').notNull(),
   precioVenta: real('precio_venta').notNull(),
   precioCosto: real('precio_costo').notNull().default(0),
@@ -16,6 +22,7 @@ export const productos = sqliteTable('productos', {
 
 export const ventas = sqliteTable('ventas', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   fecha: text('fecha').notNull(),
   total: real('total').notNull(),
   metodoPago: text('metodo_pago').notNull(),
@@ -29,6 +36,7 @@ export const ventas = sqliteTable('ventas', {
 
 export const ventaDetalle = sqliteTable('venta_detalle', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   ventaId: integer('venta_id').notNull(),
   productoId: integer('producto_id'),
   descripcion: text('descripcion').notNull(),
@@ -42,6 +50,7 @@ export const ventaDetalle = sqliteTable('venta_detalle', {
 
 export const clientes = sqliteTable('clientes', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   nombre: text('nombre').notNull(),
   deudaInicial: real('deuda_inicial').default(0),
   saldoAFavor: real('saldo_a_favor').default(0),
@@ -53,6 +62,7 @@ export const clientes = sqliteTable('clientes', {
 
 export const cobros = sqliteTable('cobros', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   clienteId: integer('cliente_id').notNull(),
   monto: real('monto').notNull(),
   fecha: text('fecha').notNull(),
@@ -64,6 +74,7 @@ export const cobros = sqliteTable('cobros', {
 
 export const unidadesMedida = sqliteTable('unidades_medida', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   nombre: text('nombre').notNull(),
   unidades: integer('unidades').notNull().default(1),
   remoteId: text('remote_id'),
@@ -74,6 +85,7 @@ export const unidadesMedida = sqliteTable('unidades_medida', {
 
 export const proveedores = sqliteTable('proveedores', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   nombre: text('nombre').notNull(),
   telefono: text('telefono'),
   notas: text('notas'),
@@ -87,6 +99,7 @@ export const proveedores = sqliteTable('proveedores', {
 /** Compra a crédito al proveedor: sube lo que se le debe, no mueve caja. */
 export const comprasProveedor = sqliteTable('compras_proveedor', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   proveedorId: integer('proveedor_id').notNull(),
   monto: real('monto').notNull(),
   fecha: text('fecha').notNull(),
@@ -104,6 +117,7 @@ export const comprasProveedor = sqliteTable('compras_proveedor', {
  */
 export const pagosProveedor = sqliteTable('pagos_proveedor', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
   proveedorId: integer('proveedor_id').notNull(),
   monto: real('monto').notNull(),
   metodoPago: text('metodo_pago').notNull(),
@@ -118,8 +132,19 @@ export const pagosProveedor = sqliteTable('pagos_proveedor', {
   dirty: integer('dirty').notNull().default(1),
 });
 
-export const syncState = sqliteTable('sync_state', {
-  resource: text('resource').primaryKey(),
-  lastCursor: text('last_cursor'),
-  lastPulledAt: text('last_pulled_at'),
+export const syncState = sqliteTable(
+  'sync_state',
+  {
+    tenantId: text('tenant_id').notNull(),
+    resource: text('resource').notNull(),
+    lastCursor: text('last_cursor'),
+    lastPulledAt: text('last_pulled_at'),
+  },
+  (table) => [primaryKey({ columns: [table.tenantId, table.resource] })]
+);
+
+/** Negocios que tienen (o tuvieron) datos cacheados en este dispositivo — para el LRU de `tenantContext`. */
+export const localTenants = sqliteTable('local_tenants', {
+  tenantId: text('tenant_id').primaryKey(),
+  lastUsedAt: text('last_used_at').notNull(),
 });

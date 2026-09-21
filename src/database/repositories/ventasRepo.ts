@@ -2,6 +2,7 @@ import { db } from '../drizzle/client';
 import { ventas, ventaDetalle, productos } from '../drizzle/schema';
 import { eq, sql, and } from 'drizzle-orm';
 import { getFechaHoraLocalParaDb, getFechaLocalYYYYMMDD } from '../../utils/dateLocal';
+import { getCurrentTenantId } from '../tenantContext';
 
 export type VentaLineaParaPush = {
   descripcion: string;
@@ -59,6 +60,7 @@ export const ventasRepo = {
     items: ItemVentaInput[],
     opciones?: { esFiado?: boolean; clienteId?: number }
   ): Promise<ComprobanteVenta> => {
+    const tid = getCurrentTenantId();
     return db.transaction(async (tx) => {
       const fecha = getFechaHoraLocalParaDb();
       const estado = opciones?.esFiado ? 'fiado' : 'cobrado';
@@ -67,7 +69,7 @@ export const ventasRepo = {
 
       const [{ ventaId }] = await tx
         .insert(ventas)
-        .values({ fecha, total, metodoPago, estado, clienteId })
+        .values({ fecha, total, metodoPago, estado, clienteId, tenantId: tid })
         .returning({ ventaId: ventas.id });
 
       for (const it of items) {
@@ -77,6 +79,7 @@ export const ventasRepo = {
 
         await tx.insert(ventaDetalle).values({
           ventaId,
+          tenantId: tid,
           productoId,
           descripcion: it.nombre,
           cantidad: it.cantidad,
@@ -90,7 +93,7 @@ export const ventasRepo = {
             .set({
               stock: sql`MAX(0, COALESCE(${productos.stock}, 0) - ${it.cantidad})` as unknown as number,
             })
-            .where(eq(productos.id, productoId));
+            .where(and(eq(productos.id, productoId), eq(productos.tenantId, tid)));
         }
       }
 
@@ -118,17 +121,18 @@ export const ventasRepo = {
         estado: ventas.estado,
       })
       .from(ventas)
-      .where(sql`date(${ventas.fecha}) = ${hoy}`);
+      .where(and(eq(ventas.tenantId, getCurrentTenantId()), sql`date(${ventas.fecha}) = ${hoy}`));
   },
 
   getDelDiaConId: async (
     fecha?: string
   ): Promise<{ id: number; fecha: string; total: number; metodo_pago: string }[]> => {
     const dia = fecha ?? getFechaLocalYYYYMMDD();
+    const tid = getCurrentTenantId();
     const rows = db.all(sql`
       SELECT id, fecha, total, metodo_pago
       FROM ventas
-      WHERE date(fecha) = ${dia}
+      WHERE date(fecha) = ${dia} AND tenant_id = ${tid}
       ORDER BY fecha DESC
     `);
     return rows as { id: number; fecha: string; total: number; metodo_pago: string }[];
@@ -143,16 +147,18 @@ export const ventasRepo = {
       .where(
         and(
           eq(ventas.clienteId, clienteId),
+          eq(ventas.tenantId, getCurrentTenantId()),
           sql`COALESCE(${ventas.estado}, 'cobrado') = 'fiado'`
         )
       )
       .orderBy(sql`${ventas.fecha} DESC`),
 
   getComprobantePorId: async (ventaId: number): Promise<ComprobanteVenta | null> => {
+    const tid = getCurrentTenantId();
     const venta = await db
       .select()
       .from(ventas)
-      .where(eq(ventas.id, ventaId))
+      .where(and(eq(ventas.id, ventaId), eq(ventas.tenantId, tid)))
       .then((r) => r[0] ?? null);
     if (!venta) return null;
 
@@ -160,7 +166,7 @@ export const ventasRepo = {
       .all(sql`
         SELECT descripcion, cantidad, precio_unitario, subtotal
         FROM venta_detalle
-        WHERE venta_id = ${ventaId}
+        WHERE venta_id = ${ventaId} AND tenant_id = ${tid}
         ORDER BY id
       `) as { descripcion: string; cantidad: number; precio_unitario: number; subtotal: number }[];
 
@@ -176,11 +182,12 @@ export const ventasRepo = {
   getResumenPorFecha: async (
     fecha: string
   ): Promise<ResumenVentas & { totalFiadoPendiente: number }> => {
+    const tid = getCurrentTenantId();
     const rows = await db
       .all(sql`
         SELECT total, metodo_pago, COALESCE(estado, 'cobrado') as estado
         FROM ventas
-        WHERE date(fecha) = ${fecha}
+        WHERE date(fecha) = ${fecha} AND tenant_id = ${tid}
       `) as { total: number; metodo_pago: string; estado: string }[];
 
     const totalVentas = rows.reduce((s, v) => s + v.total, 0);
@@ -205,10 +212,11 @@ export const ventasRepo = {
     limite: number
   ): Promise<{ fecha: string; totalVentas: number; cantidadVentas: number }[]> => {
     const hoy = getFechaLocalYYYYMMDD();
+    const tid = getCurrentTenantId();
     const rows = await db.all(sql`
       SELECT date(fecha) as fecha, SUM(total) as total, COUNT(*) as count
       FROM ventas
-      WHERE date(fecha) != ${hoy}
+      WHERE date(fecha) != ${hoy} AND tenant_id = ${tid}
       GROUP BY date(fecha)
       ORDER BY fecha DESC
       LIMIT ${limite}
@@ -221,17 +229,19 @@ export const ventasRepo = {
     }));
   },
 
-  getDirty: (): Promise<Venta[]> => db.select().from(ventas).where(eq(ventas.dirty, 1)),
+  getDirty: (): Promise<Venta[]> =>
+    db.select().from(ventas).where(and(eq(ventas.tenantId, getCurrentTenantId()), eq(ventas.dirty, 1))),
 
   getDirtyDetalle: (ventaId: number): Promise<VentaDetalleRow[]> =>
     db
       .select()
       .from(ventaDetalle)
-      .where(eq(ventaDetalle.ventaId, ventaId)),
+      .where(and(eq(ventaDetalle.ventaId, ventaId), eq(ventaDetalle.tenantId, getCurrentTenantId()))),
 
   /** Ventas pendientes de enviar a Pulse, con sus líneas y el remote_id del producto (si ya se sincronizó). */
   getPendientesParaPush: async (): Promise<VentaParaPush[]> => {
-    const ventasRows = await db.select().from(ventas).where(eq(ventas.dirty, 1)).orderBy(ventas.id);
+    const tid = getCurrentTenantId();
+    const ventasRows = await db.select().from(ventas).where(and(eq(ventas.tenantId, tid), eq(ventas.dirty, 1))).orderBy(ventas.id);
     const out: VentaParaPush[] = [];
     for (const v of ventasRows) {
       const lineas = (await db
@@ -245,7 +255,7 @@ export const ventasRepo = {
         })
         .from(ventaDetalle)
         .leftJoin(productos, eq(ventaDetalle.productoId, productos.id))
-        .where(eq(ventaDetalle.ventaId, v.id))
+        .where(and(eq(ventaDetalle.ventaId, v.id), eq(ventaDetalle.tenantId, tid)))
         .orderBy(ventaDetalle.id)) as VentaLineaParaPush[];
 
       out.push({
@@ -265,13 +275,13 @@ export const ventasRepo = {
     db
       .update(ventas)
       .set({ dirty: 0, remoteId, syncedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(ventas.id, id))
+      .where(and(eq(ventas.id, id), eq(ventas.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   marcarDetalleSynced: (ventaId: number): Promise<void> =>
     db
       .update(ventaDetalle)
       .set({ dirty: 0, syncedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(ventaDetalle.ventaId, ventaId))
+      .where(and(eq(ventaDetalle.ventaId, ventaId), eq(ventaDetalle.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 };

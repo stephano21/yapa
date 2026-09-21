@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { PulseAuthError, type LoginSuccess } from '../api/pulseAuth';
-import { decodeJwtEmail } from '../api/httpUtils';
+import { decodeJwtEmail, decodeJwtTenantId } from '../api/httpUtils';
 import {
   readStoredSession,
   persistPulseSession,
@@ -17,10 +17,23 @@ import {
   signOutSession,
   ensureFreshAccessToken as ensureFreshAccessTokenSession,
 } from '../api/pulseSession';
+import { restoreCurrentTenantId } from '../database/tenantContext';
 import {
   isPulseAccountLinked,
   setPulseAccountLinked,
 } from '../storage/pulseLinkStorage';
+
+/**
+ * `persistPulseSession` (login o refresh de token) ya activa el tenant correcto internamente.
+ * Lo único que falta cubrir acá es el arranque en frío con un access_token que todavía es
+ * válido: `ensureFreshAccessTokenSession()` lo devuelve tal cual sin pasar por persistPulseSession,
+ * así que hay que restaurar el tenant activo en memoria a mano para que los repos no exploten.
+ */
+function restoreTenantFromTokenIfPresent(token: string | null): void {
+  if (!token) return;
+  const tenantId = decodeJwtTenantId(token);
+  if (tenantId) restoreCurrentTenantId(tenantId);
+}
 
 type AuthContextValue = {
   /** Listo tras hidratar la sesión Pulse + pulseLinkStorage */
@@ -55,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const token = await ensureFreshAccessTokenSession();
+        restoreTenantFromTokenIfPresent(token);
         const [session, linked] = await Promise.all([readStoredSession(), isPulseAccountLinked()]);
         if (!cancelled) {
           setAccessToken(token);
@@ -114,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const ensureFreshAccessToken = useCallback(async () => {
     const token = await ensureFreshAccessTokenSession();
+    restoreTenantFromTokenIfPresent(token);
     const session = await readStoredSession();
     setAccessToken(token);
     setUserEmail(session.userEmail);

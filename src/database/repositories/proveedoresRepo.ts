@@ -1,6 +1,7 @@
 import { db } from '../drizzle/client';
 import { proveedores } from '../drizzle/schema';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { getCurrentTenantId } from '../tenantContext';
 
 export type Proveedor = typeof proveedores.$inferSelect;
 
@@ -21,7 +22,7 @@ export const proveedoresRepo = {
     db
       .select()
       .from(proveedores)
-      .where(eq(proveedores.id, id))
+      .where(and(eq(proveedores.id, id), eq(proveedores.tenantId, getCurrentTenantId())))
       .then((r) => r[0] ?? null),
 
   crear: (input: { nombre: string; telefono?: string; notas?: string; deudaInicial?: number }): Promise<number> => {
@@ -31,6 +32,7 @@ export const proveedoresRepo = {
       .insert(proveedores)
       .values({
         nombre,
+        tenantId: getCurrentTenantId(),
         telefono: input.telefono?.trim() || null,
         notas: input.notas?.trim() || null,
         deudaInicial: Math.max(0, input.deudaInicial ?? 0),
@@ -57,7 +59,7 @@ export const proveedoresRepo = {
         dirty: 1,
         updatedAt: ahora(),
       })
-      .where(eq(proveedores.id, id))
+      .where(and(eq(proveedores.id, id), eq(proveedores.tenantId, getCurrentTenantId())))
       .then(() => undefined);
   },
 
@@ -66,18 +68,19 @@ export const proveedoresRepo = {
     db
       .update(proveedores)
       .set({ pendingDelete: 1, dirty: 1, updatedAt: ahora() })
-      .where(eq(proveedores.id, id))
+      .where(and(eq(proveedores.id, id), eq(proveedores.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   /** Borra la fila de verdad; solo usar tras confirmar el borrado con el servidor. */
   purgarLocal: (id: number): Promise<void> =>
     db
       .delete(proveedores)
-      .where(eq(proveedores.id, id))
+      .where(and(eq(proveedores.id, id), eq(proveedores.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   /** Todos los proveedores con lo que se les debe, en una sola query (sin N+1). */
   getConBalance: async (): Promise<ProveedorConBalance[]> => {
+    const tid = getCurrentTenantId();
     const rows = await db.all(sql`
       SELECT
         p.id,
@@ -94,14 +97,16 @@ export const proveedoresRepo = {
       LEFT JOIN (
         SELECT proveedor_id, SUM(monto) AS total_compras
         FROM compras_proveedor
+        WHERE tenant_id = ${tid}
         GROUP BY proveedor_id
       ) c ON c.proveedor_id = p.id
       LEFT JOIN (
         SELECT proveedor_id, SUM(monto) AS total_pagos
         FROM pagos_proveedor
+        WHERE tenant_id = ${tid}
         GROUP BY proveedor_id
       ) g ON g.proveedor_id = p.id
-      WHERE p.pending_delete = 0
+      WHERE p.pending_delete = 0 AND p.tenant_id = ${tid}
       ORDER BY p.nombre COLLATE NOCASE
     `);
     return rows as ProveedorConBalance[];
@@ -111,23 +116,24 @@ export const proveedoresRepo = {
     db
       .select()
       .from(proveedores)
-      .where(eq(proveedores.pendingDelete, 0))
+      .where(and(eq(proveedores.tenantId, getCurrentTenantId()), eq(proveedores.pendingDelete, 0)))
       .orderBy(proveedores.nombre),
 
-  getDirty: (): Promise<Proveedor[]> => db.select().from(proveedores).where(eq(proveedores.dirty, 1)),
+  getDirty: (): Promise<Proveedor[]> =>
+    db.select().from(proveedores).where(and(eq(proveedores.tenantId, getCurrentTenantId()), eq(proveedores.dirty, 1))),
 
   marcarSynced: (id: number, remoteId: string): Promise<void> =>
     db
       .update(proveedores)
       .set({ dirty: 0, remoteId, updatedAt: ahora() })
-      .where(eq(proveedores.id, id))
+      .where(and(eq(proveedores.id, id), eq(proveedores.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   getRemoteId: (id: number): Promise<string | null> =>
     db
       .select({ remoteId: proveedores.remoteId })
       .from(proveedores)
-      .where(eq(proveedores.id, id))
+      .where(and(eq(proveedores.id, id), eq(proveedores.tenantId, getCurrentTenantId())))
       .then((r) => {
         const v = r[0]?.remoteId?.trim();
         return v && v.length > 0 ? v : null;

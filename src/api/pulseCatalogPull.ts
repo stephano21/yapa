@@ -1,4 +1,4 @@
-import { sql, eq } from 'drizzle-orm';
+import { sql, eq, and } from 'drizzle-orm';
 import { getPulseApiBase } from '../config/pulse';
 import { PulseAuthError, pulseAuthorizedHeaders } from './pulseAuth';
 import { ensureFreshAccessToken } from './pulseSession';
@@ -17,6 +17,7 @@ import {
 } from '../database/drizzle/schema';
 import { syncStateRepo } from '../database/repositories/syncStateRepo';
 import { getFechaHoraLocalParaDb } from '../utils/dateLocal';
+import { getCurrentTenantId } from '../database/tenantContext';
 
 export type PullSummary = {
   productos: number;
@@ -218,7 +219,7 @@ async function findProductoLocalIdByRemote(remoteId: string): Promise<number | n
   const row = await db
     .select({ id: productos.id })
     .from(productos)
-    .where(eq(productos.remoteId, remoteId))
+    .where(and(eq(productos.remoteId, remoteId), eq(productos.tenantId, getCurrentTenantId())))
     .then((r) => r[0] ?? null);
   return row?.id ?? null;
 }
@@ -227,7 +228,7 @@ async function findClienteLocalIdByRemote(remoteId: string): Promise<number | nu
   const row = await db
     .select({ id: clientes.id })
     .from(clientes)
-    .where(eq(clientes.remoteId, remoteId))
+    .where(and(eq(clientes.remoteId, remoteId), eq(clientes.tenantId, getCurrentTenantId())))
     .then((r) => r[0] ?? null);
   return row?.id ?? null;
 }
@@ -236,13 +237,14 @@ async function findProveedorLocalIdByRemote(remoteId: string): Promise<number | 
   const row = await db
     .select({ id: proveedores.id })
     .from(proveedores)
-    .where(eq(proveedores.remoteId, remoteId))
+    .where(and(eq(proveedores.remoteId, remoteId), eq(proveedores.tenantId, getCurrentTenantId())))
     .then((r) => r[0] ?? null);
   return row?.id ?? null;
 }
 
 async function upsertProducto(item: PulledProducto): Promise<void> {
-  const existing = await db.select().from(productos).where(eq(productos.remoteId, item.id)).then((r) => r[0] ?? null);
+  const tid = getCurrentTenantId();
+  const existing = await db.select().from(productos).where(and(eq(productos.remoteId, item.id), eq(productos.tenantId, tid))).then((r) => r[0] ?? null);
   if (existing) {
     if (existing.dirty === 1 || existing.pendingDelete === 1) return; // local-dirty-wins: se resuelve en el próximo push
     await db
@@ -261,6 +263,7 @@ async function upsertProducto(item: PulledProducto): Promise<void> {
     return;
   }
   await db.insert(productos).values({
+    tenantId: tid,
     nombre: item.nombre,
     precioVenta: item.precio_venta,
     precioCosto: item.precio_costo,
@@ -274,7 +277,8 @@ async function upsertProducto(item: PulledProducto): Promise<void> {
 }
 
 async function upsertCliente(item: PulledCliente): Promise<void> {
-  const existing = await db.select().from(clientes).where(eq(clientes.remoteId, item.id)).then((r) => r[0] ?? null);
+  const tid = getCurrentTenantId();
+  const existing = await db.select().from(clientes).where(and(eq(clientes.remoteId, item.id), eq(clientes.tenantId, tid))).then((r) => r[0] ?? null);
   if (existing) {
     if (existing.dirty === 1 || existing.pendingDelete === 1) return;
     await db
@@ -291,6 +295,7 @@ async function upsertCliente(item: PulledCliente): Promise<void> {
     return;
   }
   await db.insert(clientes).values({
+    tenantId: tid,
     nombre: item.nombre,
     deudaInicial: item.deuda_inicial,
     saldoAFavor: item.saldo_a_favor,
@@ -302,10 +307,11 @@ async function upsertCliente(item: PulledCliente): Promise<void> {
 }
 
 async function upsertUnidad(item: PulledUnidad): Promise<void> {
+  const tid = getCurrentTenantId();
   const existing = await db
     .select()
     .from(unidadesMedida)
-    .where(eq(unidadesMedida.remoteId, item.id))
+    .where(and(eq(unidadesMedida.remoteId, item.id), eq(unidadesMedida.tenantId, tid)))
     .then((r) => r[0] ?? null);
   if (existing) {
     if (existing.dirty === 1 || existing.pendingDelete === 1) return;
@@ -322,6 +328,7 @@ async function upsertUnidad(item: PulledUnidad): Promise<void> {
     return;
   }
   await db.insert(unidadesMedida).values({
+    tenantId: tid,
     nombre: item.nombre,
     unidades: item.unidades,
     remoteId: item.id,
@@ -332,7 +339,8 @@ async function upsertUnidad(item: PulledUnidad): Promise<void> {
 }
 
 async function upsertVenta(item: PulledVenta): Promise<void> {
-  const existing = await db.select().from(ventas).where(eq(ventas.remoteId, item.id)).then((r) => r[0] ?? null);
+  const tid = getCurrentTenantId();
+  const existing = await db.select().from(ventas).where(and(eq(ventas.remoteId, item.id), eq(ventas.tenantId, tid))).then((r) => r[0] ?? null);
   if (existing) return; // una venta ya conocida nunca se re-edita desde un pull
 
   const clienteLocalId = item.cliente_id ? await findClienteLocalIdByRemote(item.cliente_id) : null;
@@ -340,6 +348,7 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
   const [{ ventaId }] = await db
     .insert(ventas)
     .values({
+      tenantId: tid,
       fecha: item.fecha,
       total: item.total,
       metodoPago: item.metodo_pago,
@@ -355,6 +364,7 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
   for (const ln of item.lineas) {
     const productoLocalId = ln.producto_id ? await findProductoLocalIdByRemote(ln.producto_id) : null;
     await db.insert(ventaDetalle).values({
+      tenantId: tid,
       ventaId,
       productoId: productoLocalId,
       descripcion: ln.descripcion,
@@ -369,13 +379,15 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
 }
 
 async function upsertCobro(item: PulledCobro): Promise<void> {
-  const existing = await db.select().from(cobros).where(eq(cobros.remoteId, item.id)).then((r) => r[0] ?? null);
+  const tid = getCurrentTenantId();
+  const existing = await db.select().from(cobros).where(and(eq(cobros.remoteId, item.id), eq(cobros.tenantId, tid))).then((r) => r[0] ?? null);
   if (existing) return;
 
   const clienteLocalId = await findClienteLocalIdByRemote(item.cliente_id);
   if (clienteLocalId == null) return; // el cliente aún no llegó por su propio pull; se reintenta en el próximo ciclo
 
   await db.insert(cobros).values({
+    tenantId: tid,
     clienteId: clienteLocalId,
     monto: item.monto,
     fecha: item.fecha,
@@ -387,7 +399,8 @@ async function upsertCobro(item: PulledCobro): Promise<void> {
 }
 
 async function upsertProveedor(item: PulledProveedor): Promise<void> {
-  const existing = await db.select().from(proveedores).where(eq(proveedores.remoteId, item.id)).then((r) => r[0] ?? null);
+  const tid = getCurrentTenantId();
+  const existing = await db.select().from(proveedores).where(and(eq(proveedores.remoteId, item.id), eq(proveedores.tenantId, tid))).then((r) => r[0] ?? null);
   if (existing) {
     if (existing.dirty === 1 || existing.pendingDelete === 1) return;
     await db
@@ -405,6 +418,7 @@ async function upsertProveedor(item: PulledProveedor): Promise<void> {
     return;
   }
   await db.insert(proveedores).values({
+    tenantId: tid,
     nombre: item.nombre,
     telefono: item.telefono ?? null,
     notas: item.notas ?? null,
@@ -417,10 +431,11 @@ async function upsertProveedor(item: PulledProveedor): Promise<void> {
 }
 
 async function upsertCompraProveedor(item: PulledCompraProveedor): Promise<void> {
+  const tid = getCurrentTenantId();
   const existing = await db
     .select()
     .from(comprasProveedor)
-    .where(eq(comprasProveedor.remoteId, item.id))
+    .where(and(eq(comprasProveedor.remoteId, item.id), eq(comprasProveedor.tenantId, tid)))
     .then((r) => r[0] ?? null);
   if (existing) return;
 
@@ -428,6 +443,7 @@ async function upsertCompraProveedor(item: PulledCompraProveedor): Promise<void>
   if (proveedorLocalId == null) return; // el proveedor llega por su propio pull (que corre antes en el mismo ciclo)
 
   await db.insert(comprasProveedor).values({
+    tenantId: tid,
     proveedorId: proveedorLocalId,
     monto: item.monto,
     // El servidor manda la fecha con offset/UTC; el corte por día es local, igual que las ventas creadas en el teléfono.
@@ -441,10 +457,11 @@ async function upsertCompraProveedor(item: PulledCompraProveedor): Promise<void>
 }
 
 async function upsertPagoProveedor(item: PulledPagoProveedor): Promise<void> {
+  const tid = getCurrentTenantId();
   const existing = await db
     .select()
     .from(pagosProveedor)
-    .where(eq(pagosProveedor.remoteId, item.id))
+    .where(and(eq(pagosProveedor.remoteId, item.id), eq(pagosProveedor.tenantId, tid)))
     .then((r) => r[0] ?? null);
   if (existing) return; // un pago ya conocido (p. ej. creado en este teléfono) nunca se re-edita desde un pull
 
@@ -452,6 +469,7 @@ async function upsertPagoProveedor(item: PulledPagoProveedor): Promise<void> {
   if (proveedorLocalId == null) return;
 
   await db.insert(pagosProveedor).values({
+    tenantId: tid,
     proveedorId: proveedorLocalId,
     monto: item.monto,
     metodoPago: item.metodo_pago,

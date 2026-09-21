@@ -1,7 +1,8 @@
 import { db } from '../drizzle/client';
 import { comprasProveedor } from '../drizzle/schema';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { getFechaHoraLocalParaDb } from '../../utils/dateLocal';
+import { getCurrentTenantId } from '../tenantContext';
 
 export type CompraProveedor = typeof comprasProveedor.$inferSelect;
 
@@ -13,6 +14,7 @@ export const comprasProveedorRepo = {
       .insert(comprasProveedor)
       .values({
         proveedorId,
+        tenantId: getCurrentTenantId(),
         monto,
         fecha: getFechaHoraLocalParaDb(),
         nota: nota?.trim() || null,
@@ -27,16 +29,16 @@ export const comprasProveedorRepo = {
     db
       .select()
       .from(comprasProveedor)
-      .where(eq(comprasProveedor.proveedorId, proveedorId))
+      .where(and(eq(comprasProveedor.proveedorId, proveedorId), eq(comprasProveedor.tenantId, getCurrentTenantId())))
       .orderBy(desc(comprasProveedor.fecha), desc(comprasProveedor.id)),
 
   getDirty: (): Promise<CompraProveedor[]> =>
-    db.select().from(comprasProveedor).where(eq(comprasProveedor.dirty, 1)),
+    db.select().from(comprasProveedor).where(and(eq(comprasProveedor.tenantId, getCurrentTenantId()), eq(comprasProveedor.dirty, 1))),
 
   marcarSynced: (id: number, remoteId: string): Promise<void> =>
     db
       .update(comprasProveedor)
       .set({ dirty: 0, remoteId, syncedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(comprasProveedor.id, id))
+      .where(and(eq(comprasProveedor.id, id), eq(comprasProveedor.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 };

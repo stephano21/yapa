@@ -1,6 +1,7 @@
 import { db } from '../drizzle/client';
 import { unidadesMedida } from '../drizzle/schema';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { getCurrentTenantId } from '../tenantContext';
 
 export type UnidadMedida = typeof unidadesMedida.$inferSelect;
 
@@ -9,7 +10,7 @@ export const unidadesRepo = {
     db
       .select()
       .from(unidadesMedida)
-      .where(eq(unidadesMedida.pendingDelete, 0))
+      .where(and(eq(unidadesMedida.tenantId, getCurrentTenantId()), eq(unidadesMedida.pendingDelete, 0)))
       .orderBy(unidadesMedida.unidades, unidadesMedida.nombre),
 
   crear: (nombre: string, unidades: number): Promise<number> => {
@@ -19,7 +20,7 @@ export const unidadesRepo = {
     if (!Number.isFinite(u) || u <= 0) throw new Error('Unidades inválidas');
     return db
       .insert(unidadesMedida)
-      .values({ nombre: n, unidades: u, dirty: 1, updatedAt: sql`(datetime('now'))` as unknown as string })
+      .values({ nombre: n, unidades: u, tenantId: getCurrentTenantId(), dirty: 1, updatedAt: sql`(datetime('now'))` as unknown as string })
       .returning({ id: unidadesMedida.id })
       .then((r) => r[0].id);
   },
@@ -32,7 +33,7 @@ export const unidadesRepo = {
     return db
       .update(unidadesMedida)
       .set({ nombre: n, unidades: u, dirty: 1, updatedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(unidadesMedida.id, id))
+      .where(and(eq(unidadesMedida.id, id), eq(unidadesMedida.tenantId, getCurrentTenantId())))
       .then(() => undefined);
   },
 
@@ -41,23 +42,23 @@ export const unidadesRepo = {
     db
       .update(unidadesMedida)
       .set({ pendingDelete: 1, dirty: 1, updatedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(unidadesMedida.id, id))
+      .where(and(eq(unidadesMedida.id, id), eq(unidadesMedida.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   /** Borra la fila de verdad; solo usar tras confirmar el borrado con el servidor. */
   purgarLocal: (id: number): Promise<void> =>
     db
       .delete(unidadesMedida)
-      .where(eq(unidadesMedida.id, id))
+      .where(and(eq(unidadesMedida.id, id), eq(unidadesMedida.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 
   getDirty: (): Promise<UnidadMedida[]> =>
-    db.select().from(unidadesMedida).where(eq(unidadesMedida.dirty, 1)),
+    db.select().from(unidadesMedida).where(and(eq(unidadesMedida.tenantId, getCurrentTenantId()), eq(unidadesMedida.dirty, 1))),
 
   marcarSynced: (id: number, remoteId: string): Promise<void> =>
     db
       .update(unidadesMedida)
       .set({ dirty: 0, remoteId, updatedAt: sql`(datetime('now'))` as unknown as string })
-      .where(eq(unidadesMedida.id, id))
+      .where(and(eq(unidadesMedida.id, id), eq(unidadesMedida.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 };
