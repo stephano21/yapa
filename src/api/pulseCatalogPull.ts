@@ -79,6 +79,7 @@ type PulledVenta = {
   metodo_pago: string;
   estado: string;
   cliente_id: string | null;
+  vendedor_email: string | null;
   created_at: string;
   lineas: PulledVentaLinea[];
 };
@@ -360,6 +361,7 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
       metodoPago: item.metodo_pago,
       estado: item.estado,
       clienteId: clienteLocalId,
+      vendedorEmail: item.vendedor_email,
       remoteId: item.id,
       createdAt: item.created_at,
       syncedAt: sql`(datetime('now'))` as unknown as string,

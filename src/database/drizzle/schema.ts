@@ -32,6 +32,8 @@ export const ventas = sqliteTable('ventas', {
   metodoPago: text('metodo_pago').notNull(),
   estado: text('estado').default('cobrado'),
   clienteId: integer('cliente_id'),
+  /** Quién la vendió — solo viene poblado cuando el pull no está acotado a un vendedor (Dueño). */
+  vendedorEmail: text('vendedor_email'),
   remoteId: text('remote_id'),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   syncedAt: text('synced_at'),

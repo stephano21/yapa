@@ -26,6 +26,7 @@ import type { ColorPalette } from '../theme';
 import ComprobanteModal from '../components/ComprobanteModal';
 import type { ComprobanteVenta } from '../database/repositories/ventasRepo';
 import { getFechaLocalYYYYMMDD } from '../utils/dateLocal';
+import { useAuth } from '../context/AuthContext';
 import type { RootStackParamList } from '../navigation/types';
 
 function formatHora(iso: string): string {
@@ -81,7 +82,7 @@ type ResumenBalance = {
   porMetodo: Record<string, number>;
   cantidadVentas: number;
   gananciaEstimada: number;
-  ventasDelDia: { id: number; fecha: string; total: number; metodo_pago: string }[];
+  ventasDelDia: { id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null }[];
   diasAnteriores: { fecha: string; totalVentas: number; cantidadVentas: number }[];
   clientesConDeuda: { id: number; nombre: string; deuda: number }[];
   /** Lo pagado a proveedores en el día: se resta del total vendido para el neto. */
@@ -93,6 +94,7 @@ export default function BalanceScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { esDueno } = useAuth();
 
   const [resumen, setResumen] = useState<ResumenBalance | null>(null);
   const [cargando, setCargando] = useState(true);
@@ -418,6 +420,9 @@ export default function BalanceScreen() {
                 <Text style={styles.filaComprobanteHora}>
                   {formatHora(v.fecha)} · ${v.total.toFixed(2)} · {v.metodo_pago}
                 </Text>
+                {esDueno && v.vendedor_email && (
+                  <Text style={styles.filaComprobanteVendedor}>{v.vendedor_email}</Text>
+                )}
               </View>
             </TouchableOpacity>
           ))}
@@ -931,6 +936,11 @@ function createStyles(colors: ColorPalette) {
     fontSize: 13,
     color: colors.textoSuave,
     marginTop: 2,
+  },
+  filaComprobanteVendedor: {
+    fontSize: 11,
+    color: colors.textoSuave,
+    marginTop: 1,
   },
   seccionDeudas: {
     marginBottom: 24,

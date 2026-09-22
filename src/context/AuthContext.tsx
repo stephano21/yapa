@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { PulseAuthError, type LoginSuccess } from '../api/pulseAuth';
-import { decodeJwtEmail, decodeJwtTenantId } from '../api/httpUtils';
+import { decodeJwtEmail, decodeJwtRoles, decodeJwtTenantId } from '../api/httpUtils';
 import {
   readStoredSession,
   persistPulseSession,
@@ -35,6 +35,10 @@ function restoreTenantFromTokenIfPresent(token: string | null): void {
   if (tenantId) restoreCurrentTenantId(tenantId);
 }
 
+function rolesFromToken(token: string | null): string[] {
+  return token ? decodeJwtRoles(token) : [];
+}
+
 type AuthContextValue = {
   /** Listo tras hidratar la sesión Pulse + pulseLinkStorage */
   ready: boolean;
@@ -43,6 +47,12 @@ type AuthContextValue = {
   hasRefreshToken: boolean;
   /** Correo mostrado (login manual o email del id_token de Google) */
   userEmail: string | null;
+  /** Roles del usuario en su tenant (Dueno/Gerente/Vendedor/SuperAdmin), del claim del JWT. */
+  roles: string[];
+  /** true si tiene rol Vendedor y ningún otro rol con más acceso — solo ve sus propias ventas cobradas. */
+  esVendedor: boolean;
+  /** true si tiene rol Dueño — control total del tenant, ve todas las ventas con atribución. */
+  esDueno: boolean;
   /** true si el usuario ya vinculó su cuenta Pulse en este dispositivo */
   isPulseLinked: boolean;
   signInWithPassword: (email: string, password: string) => Promise<void>;
@@ -61,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [hasRefreshToken, setHasRefreshToken] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [roles, setRoles] = useState<string[]>([]);
   const [isPulseLinked, setIsPulseLinked] = useState(false);
 
   useEffect(() => {
@@ -73,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           setAccessToken(token);
           setUserEmail(session.userEmail);
+          setRoles(rolesFromToken(token));
           setHasRefreshToken(!!session.refreshToken);
           setIsPulseLinked(linked);
         }
@@ -80,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           setAccessToken(null);
           setUserEmail(null);
+          setRoles([]);
           setHasRefreshToken(false);
           setIsPulseLinked(false);
         }
@@ -97,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const persisted = await persistPulseSession(session, email);
     setAccessToken(persisted.accessToken);
     setUserEmail(persisted.userEmail);
+    setRoles(rolesFromToken(persisted.accessToken));
     setHasRefreshToken(!!persisted.refreshToken);
   }, []);
 
@@ -104,6 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const persisted = await signInWithPasswordSession(email.trim(), password);
     setAccessToken(persisted.accessToken);
     setUserEmail(persisted.userEmail);
+    setRoles(rolesFromToken(persisted.accessToken));
     setHasRefreshToken(!!persisted.refreshToken);
   }, []);
 
@@ -111,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const persisted = await signInWithGoogleSession(idToken, emailHint ?? null);
     setAccessToken(persisted.accessToken);
     setUserEmail(persisted.userEmail);
+    setRoles(rolesFromToken(persisted.accessToken));
     setHasRefreshToken(!!persisted.refreshToken);
   }, []);
 
@@ -118,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await signOutSession();
     setAccessToken(null);
     setUserEmail(null);
+    setRoles([]);
     setHasRefreshToken(false);
   }, []);
 
@@ -132,9 +149,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const session = await readStoredSession();
     setAccessToken(token);
     setUserEmail(session.userEmail);
+    setRoles(rolesFromToken(token));
     setHasRefreshToken(!!session.refreshToken);
     return token;
   }, []);
+
+  const esVendedor = roles.includes('Vendedor') && !roles.includes('Dueno') && !roles.includes('Gerente') && !roles.includes('SuperAdmin');
+  const esDueno = roles.includes('Dueno');
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -142,6 +163,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       hasRefreshToken,
       userEmail,
+      roles,
+      esVendedor,
+      esDueno,
       isPulseLinked,
       signInWithPassword,
       signInWithGoogleIdToken,
@@ -155,6 +179,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       hasRefreshToken,
       userEmail,
+      roles,
+      esVendedor,
+      esDueno,
       isPulseLinked,
       signInWithPassword,
       signInWithGoogleIdToken,

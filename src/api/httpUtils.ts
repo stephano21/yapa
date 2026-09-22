@@ -33,3 +33,14 @@ export function decodeJwtTenantId(token: string): string | undefined {
   const payload = decodeJwtPayload<{ tenant_id?: string }>(token);
   return typeof payload?.tenant_id === 'string' ? payload.tenant_id : undefined;
 }
+
+/** ClaimTypes.Role de .NET (namespace 2008/06) — ver backend TokenService. Puede venir como string o string[]. */
+const ROLE_CLAIM_TYPE = 'http://schemas.microsoft.com/ws/2008/06/identity/claims/role';
+
+export function decodeJwtRoles(token: string): string[] {
+  const payload = decodeJwtPayload<Record<string, unknown>>(token);
+  const value = payload?.[ROLE_CLAIM_TYPE];
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string');
+  if (typeof value === 'string') return [value];
+  return [];
+}

@@ -3,10 +3,14 @@ import { PulseAuthError, pulseAuthorizedHeaders } from './pulseAuth';
 import { ensureFreshAccessToken } from './pulseSession';
 import { parseJsonBody } from './httpUtils';
 
+export type TeamRole = 'Dueno' | 'Gerente' | 'Vendedor';
+
 export type TeamUser = {
   id: string;
   email: string;
   email_confirmed: boolean;
+  roles: string[];
+  active: boolean;
   last_login_at: string | null;
   created_at: string;
 };
@@ -77,13 +81,30 @@ export async function listTeamUsers(accessToken: string): Promise<TeamUser[]> {
 export async function createTeamUser(
   accessToken: string,
   email: string,
-  password: string
+  password: string,
+  role: TeamRole
 ): Promise<TeamUser> {
   const body = await teamFetch('POST /v1/team/users', '/users', accessToken, {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, role }),
   });
   return body as TeamUser;
+}
+
+/** Activa/desactiva a un miembro del equipo — exclusivo del Dueño (el backend lo exige). */
+export async function setTeamUserActive(accessToken: string, userId: string, enabled: boolean): Promise<void> {
+  await teamFetch(`PUT /v1/team/users/${userId}/active`, `/users/${userId}/active`, accessToken, {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/** Restablece la contraseña de un miembro del equipo — exclusivo del Dueño. */
+export async function resetTeamUserPassword(accessToken: string, userId: string, newPassword: string): Promise<void> {
+  await teamFetch(`PUT /v1/team/users/${userId}/password`, `/users/${userId}/password`, accessToken, {
+    method: 'PUT',
+    body: JSON.stringify({ new_password: newPassword }),
+  });
 }
 
 export async function getTenant(accessToken: string): Promise<Tenant> {
