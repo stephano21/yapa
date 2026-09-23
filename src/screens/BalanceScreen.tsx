@@ -525,6 +525,7 @@ export default function BalanceScreen() {
           setShowComprobante(false);
           setComprobanteSeleccionado(null);
         }}
+        onReversado={cargar}
       />
 
       <Modal visible={showDetalleCliente} transparent animationType="slide">

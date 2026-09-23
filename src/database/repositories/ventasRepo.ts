@@ -38,11 +38,17 @@ export type ComprobanteVenta = {
   fecha: string;
   total: number;
   metodoPago: string;
+  /** Id remoto en Pulse (null = todavía no se sincronizó, no se puede reversar). */
+  remoteId: string | null;
+  /** No nulo = este comprobante ES un reverso de otra venta — no se puede volver a reversar. */
+  reversaDeVentaId: string | null;
+  motivoReverso: string | null;
   items: {
     descripcion: string;
     cantidad: number;
     precio_unitario: number;
     subtotal: number;
+    remoteId: string | null;
   }[];
 };
 
@@ -102,11 +108,15 @@ export const ventasRepo = {
         fecha,
         total,
         metodoPago,
+        remoteId: null,
+        reversaDeVentaId: null,
+        motivoReverso: null,
         items: items.map((it) => ({
           descripcion: it.nombre,
           cantidad: it.cantidad,
           precio_unitario: it.precio,
           subtotal: it.precio * it.cantidad,
+          remoteId: null,
         })),
       };
     });
@@ -164,19 +174,45 @@ export const ventasRepo = {
 
     const items = await db
       .all(sql`
-        SELECT descripcion, cantidad, precio_unitario, subtotal
+        SELECT descripcion, cantidad, precio_unitario, subtotal, remote_id as remoteId
         FROM venta_detalle
         WHERE venta_id = ${ventaId} AND tenant_id = ${tid}
         ORDER BY id
-      `) as { descripcion: string; cantidad: number; precio_unitario: number; subtotal: number }[];
+      `) as { descripcion: string; cantidad: number; precio_unitario: number; subtotal: number; remoteId: string | null }[];
 
     return {
       id: venta.id,
       fecha: venta.fecha,
       total: venta.total,
       metodoPago: venta.metodoPago,
+      remoteId: venta.remoteId,
+      reversaDeVentaId: venta.reversaDeVentaId,
+      motivoReverso: venta.motivoReverso,
       items,
     };
+  },
+
+  /**
+   * Cuánto queda pendiente de reversar por cada línea (remote_id) de una venta ya sincronizada,
+   * restando lo ya cubierto por reversos previos (ventas ya conocidas localmente con
+   * reversa_de_venta_id = ventaRemoteId). Si una línea no aparece acá, no tiene nada reversado.
+   */
+  getCantidadesReversadas: async (ventaRemoteId: string): Promise<Record<string, number>> => {
+    const tid = getCurrentTenantId();
+    const rows = await db.all(sql`
+      SELECT vd.reversa_de_venta_linea_id as lineaId, SUM(vd.cantidad) as cantidad
+      FROM venta_detalle vd
+      JOIN ventas v ON v.id = vd.venta_id AND v.tenant_id = vd.tenant_id
+      WHERE v.reversa_de_venta_id = ${ventaRemoteId} AND v.tenant_id = ${tid}
+      GROUP BY vd.reversa_de_venta_linea_id
+    `) as { lineaId: string | null; cantidad: number }[];
+
+    const out: Record<string, number> = {};
+    for (const r of rows) {
+      if (r.lineaId == null) continue;
+      out[r.lineaId] = -r.cantidad; // las líneas de un reverso quedan en negativo
+    }
+    return out;
   },
 
   getResumenPorFecha: async (

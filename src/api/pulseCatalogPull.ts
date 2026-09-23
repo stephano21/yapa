@@ -69,6 +69,7 @@ type PulledVentaLinea = {
   precio_unitario: number;
   subtotal: number;
   producto_id: string | null;
+  reversa_de_venta_linea_id: string | null;
 };
 
 type PulledVenta = {
@@ -80,6 +81,8 @@ type PulledVenta = {
   estado: string;
   cliente_id: string | null;
   vendedor_email: string | null;
+  reversa_de_venta_id: string | null;
+  motivo_reverso: string | null;
   created_at: string;
   lineas: PulledVentaLinea[];
 };
@@ -362,6 +365,8 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
       estado: item.estado,
       clienteId: clienteLocalId,
       vendedorEmail: item.vendedor_email,
+      reversaDeVentaId: item.reversa_de_venta_id,
+      motivoReverso: item.motivo_reverso,
       remoteId: item.id,
       createdAt: item.created_at,
       syncedAt: sql`(datetime('now'))` as unknown as string,
@@ -379,6 +384,7 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
       cantidad: ln.cantidad,
       precioUnitario: ln.precio_unitario,
       subtotal: ln.subtotal,
+      reversaDeVentaLineaId: ln.reversa_de_venta_linea_id,
       remoteId: ln.id,
       syncedAt: sql`(datetime('now'))` as unknown as string,
       dirty: 0,

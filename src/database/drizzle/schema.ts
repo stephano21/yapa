@@ -34,6 +34,9 @@ export const ventas = sqliteTable('ventas', {
   clienteId: integer('cliente_id'),
   /** Quién la vendió — solo viene poblado cuando el pull no está acotado a un vendedor (Dueño). */
   vendedorEmail: text('vendedor_email'),
+  /** No nulo = esta venta ES un reverso (viene de un pull, nunca se crea localmente con esto seteado). */
+  reversaDeVentaId: text('reversa_de_venta_id'),
+  motivoReverso: text('motivo_reverso'),
   remoteId: text('remote_id'),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   syncedAt: text('synced_at'),
@@ -49,6 +52,8 @@ export const ventaDetalle = sqliteTable('venta_detalle', {
   cantidad: real('cantidad').notNull(),
   precioUnitario: real('precio_unitario').notNull(),
   subtotal: real('subtotal').notNull(),
+  /** No nulo = esta línea reversa (en negativo) una línea puntual de la venta original. */
+  reversaDeVentaLineaId: text('reversa_de_venta_linea_id'),
   remoteId: text('remote_id'),
   syncedAt: text('synced_at'),
   dirty: integer('dirty').notNull().default(1),

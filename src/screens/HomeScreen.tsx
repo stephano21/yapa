@@ -284,6 +284,7 @@ export default function HomeScreen() {
           setShowComprobante(false);
           setComprobanteActual(null);
         }}
+        onReversado={cargarProductos}
       />
 
       <Modal visible={imagenPreview !== null} transparent animationType="fade" onRequestClose={() => setImagenPreview(null)}>

@@ -7,6 +7,7 @@ import m0002 from './0002_noisy_plazm.sql';
 import m0003 from './0003_next_victor_mancha.sql';
 import m0004 from './0004_absent_matthew_murdock.sql';
 import m0005 from './0005_volatile_infant_terrible.sql';
+import m0006 from './0006_amused_shiver_man.sql';
 
   export default {
     journal,
@@ -16,7 +17,8 @@ m0001,
 m0002,
 m0003,
 m0004,
-m0005
+m0005,
+m0006
     }
   }
   
