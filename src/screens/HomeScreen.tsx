@@ -12,8 +12,10 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Modal,
+  Pressable,
 } from 'react-native';
-import { ShoppingCart, Zap, Sun, Moon } from 'lucide-react-native';
+import { ShoppingCart, Zap, Sun, Moon, Package, X } from 'lucide-react-native';
 import { useDebounce } from 'use-debounce';
 import { productosRepo, type Producto } from '../database/repositories/productosRepo';
 import { clientesRepo } from '../database/repositories/clientesRepo';
@@ -48,6 +50,7 @@ export default function HomeScreen() {
   const [comprobanteActual, setComprobanteActual] = useState<ComprobanteVenta | null>(null);
   const [showComprobante, setShowComprobante] = useState(false);
   const [finalizando, setFinalizando] = useState(false);
+  const [imagenPreview, setImagenPreview] = useState<Producto | null>(null);
 
   const cargarProductos = useCallback(async () => {
     setCargando(true);
@@ -132,12 +135,26 @@ export default function HomeScreen() {
       onPress={() => cart.addProducto(item.id, item.nombre, item.precioVenta)}
       activeOpacity={0.7}
     >
-      <Text style={styles.productoNombre} numberOfLines={1}>
-        {item.nombre}
-      </Text>
-      <Text style={styles.productoPrecio}>
-        ${item.precioVenta.toFixed(2)} · stock {item.stock}
-      </Text>
+      <TouchableOpacity
+        style={styles.productoImagen}
+        disabled={!item.imagenUrl}
+        onPress={() => item.imagenUrl && setImagenPreview(item)}
+        hitSlop={4}
+      >
+        {item.imagenUrl ? (
+          <Image source={{ uri: item.imagenUrl }} style={styles.productoImagenImg} resizeMode="cover" />
+        ) : (
+          <Package size={20} color={colors.textoSuave} />
+        )}
+      </TouchableOpacity>
+      <View style={styles.productoInfo}>
+        <Text style={styles.productoNombre} numberOfLines={1}>
+          {item.nombre}
+        </Text>
+        <Text style={styles.productoPrecio}>
+          ${item.precioVenta.toFixed(2)} · stock {item.stock}
+        </Text>
+      </View>
     </TouchableOpacity>
   );
 
@@ -268,6 +285,18 @@ export default function HomeScreen() {
           setComprobanteActual(null);
         }}
       />
+
+      <Modal visible={imagenPreview !== null} transparent animationType="fade" onRequestClose={() => setImagenPreview(null)}>
+        <Pressable style={styles.imagenOverlay} onPress={() => setImagenPreview(null)}>
+          {imagenPreview?.imagenUrl && (
+            <Image source={{ uri: imagenPreview.imagenUrl }} style={styles.imagenCompleta} resizeMode="contain" />
+          )}
+          <TouchableOpacity style={styles.imagenCerrar} onPress={() => setImagenPreview(null)} hitSlop={12}>
+            <X size={26} color="#fff" />
+          </TouchableOpacity>
+          {imagenPreview && <Text style={styles.imagenNombre}>{imagenPreview.nombre}</Text>}
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -310,11 +339,31 @@ function createStyles(colors: ColorPalette) {
     loader: { marginTop: 40 },
     lista: { paddingBottom: 100 },
     productoCard: {
+      flexDirection: 'row', alignItems: 'center', gap: 14,
       backgroundColor: colors.superficie, borderRadius: 14,
-      padding: 20, marginBottom: 12, borderWidth: 1, borderColor: colors.borde,
+      padding: 14, marginBottom: 12, borderWidth: 1, borderColor: colors.borde,
     },
+    productoImagen: {
+      width: 52, height: 52, borderRadius: 12, overflow: 'hidden',
+      alignItems: 'center', justifyContent: 'center',
+      backgroundColor: colors.fondo, borderWidth: 1, borderColor: colors.borde,
+    },
+    productoImagenImg: { width: '100%', height: '100%' },
+    productoInfo: { flex: 1 },
     productoNombre: { fontSize: 18, fontWeight: '600', color: colors.texto },
     productoPrecio: { fontSize: 15, color: colors.textoSuave, marginTop: 4 },
+    imagenOverlay: {
+      flex: 1, backgroundColor: 'rgba(0,0,0,0.9)',
+      alignItems: 'center', justifyContent: 'center', padding: 24,
+    },
+    imagenCompleta: { width: '100%', height: '70%' },
+    imagenCerrar: {
+      position: 'absolute', top: 48, right: 20,
+      width: 40, height: 40, borderRadius: 20,
+      alignItems: 'center', justifyContent: 'center',
+      backgroundColor: 'rgba(255,255,255,0.15)',
+    },
+    imagenNombre: { color: '#fff', fontSize: 16, fontWeight: '600', marginTop: 16 },
     empty: { color: colors.textoSuave, fontSize: 16, textAlign: 'center', marginTop: 32 },
     carritoFab: {
       position: 'absolute', bottom: 24, left: 20, right: 20,
