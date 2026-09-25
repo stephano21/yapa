@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HomeScreen from '../screens/HomeScreen';
 import InventarioScreen from '../screens/InventarioScreen';
 import BalanceScreen from '../screens/BalanceScreen';
@@ -19,6 +20,7 @@ const ICONS: Record<string, { focused: keyof typeof Ionicons.glyphMap; unfocused
 
 export default function TabNavigator() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <Tab.Navigator
@@ -28,8 +30,8 @@ export default function TabNavigator() {
           backgroundColor: colors.superficie,
           borderTopColor: colors.borde,
           borderTopWidth: 1,
-          height: 64,
-          paddingBottom: 8,
+          height: 56 + insets.bottom,
+          paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 8,
         },
         tabBarActiveTintColor: colors.verde,
