@@ -80,6 +80,8 @@ type SyncResultItem = {
   local_id: number;
   remote_id: string;
   status: string;
+  /** Solo en ventas recién creadas: id remoto de cada línea (venta_detalle), para guardarlo local. */
+  lineas?: { local_id: number; remote_id: string }[] | null;
 };
 
 type SyncBatchResponseBody = {
@@ -234,6 +236,9 @@ async function applyVentaResults(results: SyncResultItem[]): Promise<void> {
     if (r.remote_id && ['created', 'duplicate'].includes(r.status)) {
       await ventasRepo.marcarSynced(r.local_id, r.remote_id);
       await ventasRepo.marcarDetalleSynced(r.local_id);
+      for (const ln of r.lineas ?? []) {
+        await ventasRepo.marcarLineaSynced(ln.local_id, ln.remote_id);
+      }
     }
   }
 }
@@ -371,6 +376,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
         metodo_pago: v.metodoPago,
         estado,
         line_items: v.lineas.map((ln) => ({
+          local_id: ln.localId,
           descripcion: ln.descripcion,
           cantidad: ln.cantidad,
           precio_unitario: ln.precioUnitario,

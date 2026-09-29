@@ -1,4 +1,5 @@
 import { sql, eq, and } from 'drizzle-orm';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getPulseApiBase } from '../config/pulse';
 import { PulseAuthError, pulseAuthorizedHeaders } from './pulseAuth';
 import { ensureFreshAccessToken } from './pulseSession';
@@ -348,10 +349,48 @@ async function upsertUnidad(item: PulledUnidad): Promise<void> {
   });
 }
 
+function firmaLinea(l: { descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }): string {
+  return `${l.descripcion}|${l.cantidad}|${l.precioUnitario}|${l.subtotal}`;
+}
+
+/**
+ * Rellena el remote_id de líneas que quedaron sin él (venta creada y pusheada desde este mismo
+ * dispositivo antes de que el push devolviera el id de cada línea — ver ReversarVenta). Empareja
+ * por firma de contenido (descripción+cantidad+precio+subtotal): dentro de un mismo grupo el
+ * orden da igual, son líneas indistinguibles entre sí, así que cualquier asignación es correcta.
+ */
+async function backfillLineaRemoteIds(ventaLocalId: number, pulledLineas: PulledVentaLinea[]): Promise<void> {
+  const localLineas = await db.select().from(ventaDetalle).where(eq(ventaDetalle.ventaId, ventaLocalId));
+  const faltantes = localLineas.filter((l) => !l.remoteId);
+  if (faltantes.length === 0) return;
+
+  const yaAsignados = new Set(localLineas.map((l) => l.remoteId).filter((id): id is string => !!id));
+  const disponiblesPorFirma = new Map<string, string[]>();
+  for (const pl of pulledLineas) {
+    if (yaAsignados.has(pl.id)) continue;
+    const firma = `${pl.descripcion}|${pl.cantidad}|${pl.precio_unitario}|${pl.subtotal}`;
+    const arr = disponiblesPorFirma.get(firma) ?? [];
+    arr.push(pl.id);
+    disponiblesPorFirma.set(firma, arr);
+  }
+
+  for (const local of faltantes) {
+    const disponibles = disponiblesPorFirma.get(firmaLinea(local));
+    const remoteId = disponibles?.shift();
+    if (!remoteId) continue; // sin match seguro — queda sin remote_id hasta el próximo pull
+    await db.update(ventaDetalle).set({ remoteId }).where(eq(ventaDetalle.id, local.id));
+  }
+}
+
 async function upsertVenta(item: PulledVenta): Promise<void> {
   const tid = getCurrentTenantId();
   const existing = await db.select().from(ventas).where(and(eq(ventas.remoteId, item.id), eq(ventas.tenantId, tid))).then((r) => r[0] ?? null);
-  if (existing) return; // una venta ya conocida nunca se re-edita desde un pull
+  if (existing) {
+    // No se re-edita una venta ya conocida, pero sí se completa el remote_id de sus líneas si
+    // faltaba (venta creada en este dispositivo antes de que el push lo devolviera).
+    await backfillLineaRemoteIds(existing.id, item.lineas);
+    return;
+  }
 
   const clienteLocalId = item.cliente_id ? await findClienteLocalIdByRemote(item.cliente_id) : null;
 
@@ -503,7 +542,28 @@ async function upsertPagoProveedor(item: PulledPagoProveedor): Promise<void> {
  * y lo fusiona en la base local. Regla de conflicto: si una fila local está `dirty`/`pending_delete`,
  * el pull la deja intacta (se resuelve sola en el próximo push).
  */
+const BACKFILL_LINEAS_FLAG_PREFIX = 'yapa_backfill_venta_lineas_v1_';
+
+/**
+ * Migración de una sola vez: las ventas creadas y pusheadas antes de este fix se guardaron sin el
+ * remote_id de cada línea (el push no lo devolvía), lo que impedía reversar una venta puntual.
+ * Fuerza un re-pull completo de ventas una única vez por tenant para que `upsertVenta` pueda
+ * completarlo vía `backfillLineaRemoteIds`.
+ */
+async function ensureVentaLineaBackfillPull(): Promise<void> {
+  const key = `${BACKFILL_LINEAS_FLAG_PREFIX}${getCurrentTenantId()}`;
+  try {
+    const done = await AsyncStorage.getItem(key);
+    if (done) return;
+    await syncStateRepo.reset('ventas');
+    await AsyncStorage.setItem(key, '1');
+  } catch {
+    // si falla no bloquea el pull normal — se reintenta en el próximo ciclo
+  }
+}
+
 export async function pullCatalogoDeSpulse(accessToken: string): Promise<PullSummary> {
+  await ensureVentaLineaBackfillPull();
   const productosCount = await pullResource<PulledProducto>(
     'productos',
     accessToken,

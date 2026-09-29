@@ -37,4 +37,13 @@ export const syncStateRepo = {
       .values({ tenantId: tid, resource, lastCursor: null, lastPulledAt })
       .onConflictDoUpdate({ target: [syncState.tenantId, syncState.resource], set: { lastCursor: null, lastPulledAt } });
   },
+
+  /** Fuerza que el próximo pull de este recurso vuelva a traer todo desde cero (paginado completo). */
+  reset: async (resource: string): Promise<void> => {
+    const tid = getCurrentTenantId();
+    await db
+      .insert(syncState)
+      .values({ tenantId: tid, resource, lastCursor: null, lastPulledAt: null })
+      .onConflictDoUpdate({ target: [syncState.tenantId, syncState.resource], set: { lastCursor: null, lastPulledAt: null } });
+  },
 };

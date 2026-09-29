@@ -5,6 +5,7 @@ import { getFechaHoraLocalParaDb, getFechaLocalYYYYMMDD } from '../../utils/date
 import { getCurrentTenantId } from '../tenantContext';
 
 export type VentaLineaParaPush = {
+  localId: number;
   descripcion: string;
   cantidad: number;
   precioUnitario: number;
@@ -282,6 +283,7 @@ export const ventasRepo = {
     for (const v of ventasRows) {
       const lineas = (await db
         .select({
+          localId: ventaDetalle.id,
           descripcion: ventaDetalle.descripcion,
           cantidad: ventaDetalle.cantidad,
           precioUnitario: ventaDetalle.precioUnitario,
@@ -319,5 +321,13 @@ export const ventasRepo = {
       .update(ventaDetalle)
       .set({ dirty: 0, syncedAt: sql`(datetime('now'))` as unknown as string })
       .where(and(eq(ventaDetalle.ventaId, ventaId), eq(ventaDetalle.tenantId, getCurrentTenantId())))
+      .then(() => undefined),
+
+  /** Guarda el id remoto de una línea puntual — el push de la venta lo devuelve por separado (no se conoce hasta ese momento). */
+  marcarLineaSynced: (localId: number, remoteId: string): Promise<void> =>
+    db
+      .update(ventaDetalle)
+      .set({ remoteId })
+      .where(and(eq(ventaDetalle.id, localId), eq(ventaDetalle.tenantId, getCurrentTenantId())))
       .then(() => undefined),
 };
