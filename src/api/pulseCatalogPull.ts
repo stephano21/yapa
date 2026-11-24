@@ -18,6 +18,7 @@ import {
 } from '../database/drizzle/schema';
 import { syncStateRepo } from '../database/repositories/syncStateRepo';
 import { cajasRepo } from '../database/repositories/cajasRepo';
+import { ensureDeviceId } from '../storage/deviceId';
 import { getFechaHoraLocalParaDb } from '../utils/dateLocal';
 import { getCurrentTenantId } from '../database/tenantContext';
 
@@ -620,6 +621,7 @@ async function ensureVistaCajaActual(accessToken: string): Promise<void> {
 }
 
 export async function pullCatalogoDeSpulse(accessToken: string): Promise<PullSummary> {
+  await ensureDeviceId();
   await ensureVentaLineaBackfillPull();
   await ensureVistaCajaActual(accessToken);
   const productosCount = await pullResource<PulledProducto>(

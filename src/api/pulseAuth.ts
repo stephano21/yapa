@@ -1,4 +1,5 @@
 import { getPulseApiBase } from '../config/pulse';
+import { getDeviceIdSync } from '../storage/deviceId';
 import { parseJsonBody as parseJsonBodyUtil, decodeJwtPayload as decodeJwtPayloadUtil } from './httpUtils';
 
 export type ProblemDetails = {
@@ -276,6 +277,9 @@ export function pulseAuthorizedHeaders(accessToken: string | null): Record<strin
   if (t) {
     headers.Authorization = `Bearer ${t}`;
   }
+  // Los local_id solo son únicos dentro de este teléfono: el servidor los aísla por dispositivo.
+  const deviceId = getDeviceIdSync();
+  if (deviceId) headers['X-Device-Id'] = deviceId;
   return headers;
 }
 

@@ -30,9 +30,6 @@ export type ArqueoLocal = {
   esperado: number;
 };
 
-/** Marca de "turno adoptado cuyo local_id en el servidor todavía no conocemos". */
-const ORIGEN_DESCONOCIDO = -1;
-
 /** Turno en uso en ESTE teléfono, por negocio. Las ventas/cobros/pagos nuevos se atan a él. */
 const keySesionActual = () => `yapa_caja_sesion_actual_${getCurrentTenantId()}`;
 
@@ -289,8 +286,7 @@ export const cajasRepo = {
           eq(cajaSesiones.tenantId, getCurrentTenantId()),
           eq(cajaSesiones.dirty, 1),
           isNotNull(cajaSesiones.remoteId),
-          isNotNull(cajaSesiones.cerradaAt),
-          sql`COALESCE(${cajaSesiones.origenLocalId}, 0) <> ${ORIGEN_DESCONOCIDO}`
+          isNotNull(cajaSesiones.cerradaAt)
         )
       ),
 
@@ -301,16 +297,16 @@ export const cajasRepo = {
       .where(and(eq(cajaSesiones.tenantId, getCurrentTenantId()), eq(cajaSesiones.dirty, 1), isNull(cajaSesiones.syncError))),
 
   /**
-   * La apertura llegó al servidor. Si ya se cerró localmente, el cierre queda pendiente (dirty).
-   * `adoptada` = el servidor ya tenía un turno abierto en esa caja (de otro teléfono) y este se sumó:
-   * el servidor no conoce nuestro local_id, así que el cierre espera a que el pull traiga el suyo.
+   * La apertura llegó al servidor (o el servidor ya tenía un turno abierto en esa caja y este
+   * teléfono se sumó a él). Si ya se cerró localmente, el cierre queda pendiente (dirty) y se
+   * manda por id remoto.
    */
-  marcarAperturaSynced: async (id: number, remoteId: string, adoptada = false): Promise<void> => {
+  marcarAperturaSynced: async (id: number, remoteId: string): Promise<void> => {
     const s = await getSesion(id);
     if (!s) return;
     await db
       .update(cajaSesiones)
-      .set({ remoteId, dirty: s.cerradaAt ? 1 : 0, ...(adoptada ? { origenLocalId: ORIGEN_DESCONOCIDO } : {}) })
+      .set({ remoteId, dirty: s.cerradaAt ? 1 : 0 })
       .where(eq(cajaSesiones.id, id));
   },
 
@@ -382,10 +378,6 @@ export const cajasRepo = {
 
     const cerradaAt = item.cerrada_at ? getFechaHoraLocalParaDb(new Date(item.cerrada_at)) : null;
     if (existing) {
-      // Turno al que este teléfono se sumó: ahora sí sabemos con qué local_id lo conoce el servidor.
-      if (existing.origenLocalId === ORIGEN_DESCONOCIDO && item.local_id != null) {
-        await db.update(cajaSesiones).set({ origenLocalId: item.local_id }).where(eq(cajaSesiones.id, existing.id));
-      }
       // Un cierre local sin subir manda: el servidor todavía no lo conoce.
       if (existing.dirty === 1) {
         await db
@@ -419,7 +411,6 @@ export const cajasRepo = {
       montoEsperado: item.monto_esperado ?? null,
       diferencia: item.diferencia ?? null,
       abiertaPorUserId: item.abierta_por_user_id,
-      origenLocalId: item.local_id ?? null,
       remoteId: item.id,
       updatedAt: item.updated_at,
       dirty: 0,

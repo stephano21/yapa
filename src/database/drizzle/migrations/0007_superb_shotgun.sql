@@ -10,7 +10,6 @@ CREATE TABLE `caja_sesiones` (
 	`monto_esperado` real,
 	`diferencia` real,
 	`abierta_por_user_id` text,
-	`origen_local_id` integer,
 	`sync_error` text,
 	`remote_id` text,
 	`updated_at` text DEFAULT (datetime('now')) NOT NULL,

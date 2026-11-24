@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "994e8f4b-7aba-4a41-8fa7-9753cb1791e6",
+  "id": "d8bdebb8-924e-4215-a0dd-b8c963ddf323",
   "prevId": "7eec731b-ae89-4019-90ba-ad8e8af95bbd",
   "tables": {
     "caja_sesiones": {
@@ -80,13 +80,6 @@
         "abierta_por_user_id": {
           "name": "abierta_por_user_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "origen_local_id": {
-          "name": "origen_local_id",
-          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

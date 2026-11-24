@@ -18,6 +18,7 @@ import { pagosProveedorRepo } from '../database/repositories/pagosProveedorRepo'
 import { cajasRepo } from '../database/repositories/cajasRepo';
 import { uploadFile, mimeTypeFromUri } from './pulseFiles';
 import { setPulseAccountLinked } from '../storage/pulseLinkStorage';
+import { ensureDeviceId } from '../storage/deviceId';
 
 export type PulseSyncEntidad =
   | 'productos'
@@ -318,6 +319,7 @@ async function archivoLocalExiste(uri: string): Promise<boolean> {
  * Cada lote lleva una `Idempotency-Key` propia: un reintento de red del mismo lote nunca se procesa dos veces.
  */
 export async function sincronizarPendientesConPulse(accessToken: string): Promise<PulseSyncSummary> {
+  await ensureDeviceId(); // antes del primer request: viaja en el header X-Device-Id
   const summary: PulseSyncSummary = {
     productos: 0,
     clientes: 0,
@@ -341,6 +343,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     const body = {
       items: prods.map((p) => ({
         local_id: p.id,
+        ...(p.remoteId ? { remote_id: p.remoteId } : {}),
         nombre: p.nombre,
         precio_venta: p.precioVenta,
         precio_costo: p.precioCosto,
@@ -361,6 +364,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     const body = {
       items: clis.map((c) => ({
         local_id: c.id,
+        ...(c.remoteId ? { remote_id: c.remoteId } : {}),
         nombre: c.nombre,
         deuda_inicial: c.deudaInicial ?? 0,
         saldo_a_favor: c.saldoAFavor ?? 0,
@@ -379,6 +383,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     const body = {
       items: unis.map((u) => ({
         local_id: u.id,
+        ...(u.remoteId ? { remote_id: u.remoteId } : {}),
         nombre: u.nombre,
         unidades: u.unidades,
         client_updated_at: sqliteDateToIso(u.updatedAt),
@@ -405,7 +410,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
       if (r.status === 'rejected') {
         // Ya había un turno abierto en esa caja (otro teléfono): este teléfono se suma a ese turno.
         if (r.remote_id && r.remote_id !== GUID_VACIO) {
-          await cajasRepo.marcarAperturaSynced(r.local_id, r.remote_id, true);
+          await cajasRepo.marcarAperturaSynced(r.local_id, r.remote_id);
         } else {
           await cajasRepo.marcarRechazada(r.local_id, r.error ?? 'El servidor no aceptó la apertura.');
           summary.cajaSesionesRechazadas.push(r.error ?? 'Apertura rechazada');
@@ -442,7 +447,9 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
         })),
       };
       if (v.clienteId != null && v.clienteId > 0) {
-        base.cliente_local_id = v.clienteId;
+        const clienteRemoteId = await clientesRepo.getRemoteId(v.clienteId);
+        if (clienteRemoteId) base.cliente_id = clienteRemoteId;
+        else base.cliente_local_id = v.clienteId;
       }
       items.push({ ...base, ...caja });
     }
@@ -485,6 +492,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     const body = {
       items: provs.map((p) => ({
         local_id: p.id,
+        ...(p.remoteId ? { remote_id: p.remoteId } : {}),
         nombre: p.nombre,
         telefono: p.telefono,
         notas: p.notas,
@@ -598,10 +606,10 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
   await pushEntidad('cajaSesiones', summary, async () => {
     const cierres = await cajasRepo.getCierresPendientes();
     if (cierres.length === 0) return;
-    // Un turno que llegó por pull se cierra con el local_id con el que lo conoce el servidor.
-    const localIdServidor = (x: { id: number; origenLocalId: number | null }) => x.origenLocalId ?? x.id;
+    // Por id remoto: así también se cierra un turno que se abrió en otro teléfono.
     const items = cierres.map((x) => ({
-      local_id: localIdServidor(x),
+      local_id: x.id,
+      caja_sesion_id: x.remoteId,
       caja_id: x.cajaRemoteId,
       monto_apertura: x.montoApertura,
       abierta_at: sqliteDateToIso(x.abiertaAt),
@@ -611,7 +619,7 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     }));
     const batch = await postSync('POST caja-sesiones (cierres)', '/caja-sesiones', accessToken, { items }, Crypto.randomUUID());
     for (const r of batch.results) {
-      const x = cierres.find((c) => localIdServidor(c) === r.local_id);
+      const x = cierres.find((c) => c.id === r.local_id);
       if (x && ['closed', 'unchanged', 'duplicate'].includes(r.status)) await cajasRepo.marcarCierreSynced(x.id);
     }
     summary.cajaSesiones += cierres.length;

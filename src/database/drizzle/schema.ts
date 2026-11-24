@@ -186,11 +186,6 @@ export const cajaSesiones = sqliteTable('caja_sesiones', {
   diferencia: real('diferencia'),
   /** Quién lo abrió, cuando el turno llega por pull (los propios no lo necesitan). */
   abiertaPorUserId: text('abierta_por_user_id'),
-  /**
-   * local_id con el que el servidor conoce este turno, cuando NO se abrió en este teléfono (llegó
-   * por pull). El cierre se manda con ese local_id para que el servidor encuentre el turno.
-   */
-  origenLocalId: integer('origen_local_id'),
   /** Motivo si el servidor rechazó la apertura (ej. caja inactiva). */
   syncError: text('sync_error'),
   remoteId: text('remote_id'),
