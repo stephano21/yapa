@@ -15,6 +15,7 @@ import { cobrosRepo } from '../database/repositories/cobrosRepo';
 import { proveedoresRepo } from '../database/repositories/proveedoresRepo';
 import { comprasProveedorRepo } from '../database/repositories/comprasProveedorRepo';
 import { pagosProveedorRepo } from '../database/repositories/pagosProveedorRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
 import { uploadFile, mimeTypeFromUri } from './pulseFiles';
 import { setPulseAccountLinked } from '../storage/pulseLinkStorage';
 
@@ -26,7 +27,9 @@ export type PulseSyncEntidad =
   | 'cobros'
   | 'proveedores'
   | 'comprasProveedor'
-  | 'pagosProveedor';
+  | 'pagosProveedor'
+  | 'cajaSesiones'
+  | 'movimientosCaja';
 
 export type PulseSyncError = {
   entidad: PulseSyncEntidad;
@@ -45,6 +48,11 @@ export type PulseSyncSummary = {
   pagosProveedor: number;
   /** Compras/pagos a proveedores que esperan a que su proveedor tenga id remoto (se envían en el próximo ciclo). */
   movimientosProveedorOmitidosSinProveedorRemoto: number;
+  /** Aperturas + cierres de turno de caja enviados. */
+  cajaSesiones: number;
+  movimientosCaja: number;
+  /** Turnos que el servidor no aceptó (ej. caja inactiva); sus transacciones subieron sin turno. */
+  cajaSesionesRechazadas: string[];
   /** Entidades que fallaron por red/servidor (no 401/403): el resto sí se envió. */
   errores: PulseSyncError[];
 };
@@ -82,7 +90,22 @@ type SyncResultItem = {
   status: string;
   /** Solo en ventas recién creadas: id remoto de cada línea (venta_detalle), para guardarlo local. */
   lineas?: { local_id: number; remote_id: string }[] | null;
+  /** Solo con status "rejected": motivo (ej. caja ya abierta en otro teléfono, caja inactiva). */
+  error?: string | null;
 };
+
+const GUID_VACIO = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * Campo de turno de caja para una transacción. `null` = esperar (la apertura todavía no subió):
+ * la transacción se queda para el próximo ciclo en vez de subir sin turno.
+ */
+async function campoCajaSesion(sesionLocalId: number | null): Promise<Record<string, string> | null> {
+  const ref = await cajasRepo.referenciaParaPush(sesionLocalId);
+  if ('esperar' in ref) return null;
+  if ('remoteId' in ref) return { caja_sesion_id: ref.remoteId };
+  return {};
+}
 
 type SyncBatchResponseBody = {
   results: SyncResultItem[];
@@ -306,6 +329,9 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     comprasProveedor: 0,
     pagosProveedor: 0,
     movimientosProveedorOmitidosSinProveedorRemoto: 0,
+    cajaSesiones: 0,
+    movimientosCaja: 0,
+    cajaSesionesRechazadas: [],
     errores: [],
   };
 
@@ -364,10 +390,40 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
     summary.unidades = unis.length;
   });
 
+  // Aperturas de turno ANTES que las ventas/cobros/pagos: estos necesitan el id remoto del turno.
+  await pushEntidad('cajaSesiones', summary, async () => {
+    const aperturas = await cajasRepo.getAperturasPendientes();
+    if (aperturas.length === 0) return;
+    const items = aperturas.map((s) => ({
+      local_id: s.id,
+      caja_id: s.cajaRemoteId,
+      monto_apertura: s.montoApertura,
+      abierta_at: sqliteDateToIso(s.abiertaAt),
+    }));
+    const batch = await postSync('POST caja-sesiones (aperturas)', '/caja-sesiones', accessToken, { items }, Crypto.randomUUID());
+    for (const r of batch.results) {
+      if (r.status === 'rejected') {
+        // Ya había un turno abierto en esa caja (otro teléfono): este teléfono se suma a ese turno.
+        if (r.remote_id && r.remote_id !== GUID_VACIO) {
+          await cajasRepo.marcarAperturaSynced(r.local_id, r.remote_id, true);
+        } else {
+          await cajasRepo.marcarRechazada(r.local_id, r.error ?? 'El servidor no aceptó la apertura.');
+          summary.cajaSesionesRechazadas.push(r.error ?? 'Apertura rechazada');
+        }
+        continue;
+      }
+      if (r.remote_id) await cajasRepo.marcarAperturaSynced(r.local_id, r.remote_id);
+    }
+    summary.cajaSesiones += aperturas.length;
+  });
+
   await pushEntidad('ventas', summary, async () => {
     const ventasPendientes = await ventasRepo.getPendientesParaPush();
     if (ventasPendientes.length === 0) return;
-    const items = ventasPendientes.map((v) => {
+    const items: Record<string, unknown>[] = [];
+    for (const v of ventasPendientes) {
+      const caja = await campoCajaSesion(v.cajaSesionId);
+      if (caja == null) continue; // su turno todavía no subió: próximo ciclo
       const estado = (v.estado ?? 'cobrado') as 'cobrado' | 'fiado';
       const base: Record<string, unknown> = {
         local_id: v.id,
@@ -388,27 +444,32 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
       if (v.clienteId != null && v.clienteId > 0) {
         base.cliente_local_id = v.clienteId;
       }
-      return base;
-    });
+      items.push({ ...base, ...caja });
+    }
+    if (items.length === 0) return;
     const batch = await postSync('POST ventas', '/ventas', accessToken, { items }, Crypto.randomUUID());
     await applyVentaResults(batch.results);
-    summary.ventas = ventasPendientes.length;
+    summary.ventas = items.length;
   });
 
   await pushEntidad('cobros', summary, async () => {
     const cobrosRaw = await cobrosRepo.getDirty();
-    const cobrosItems: { local_id: number; cliente_id: string; monto: number; fecha: string }[] = [];
+    const cobrosItems: Record<string, unknown>[] = [];
     for (const c of cobrosRaw) {
       const rid = await clientesRepo.getRemoteId(c.clienteId);
       if (!rid) {
         summary.cobrosOmitidosSinClienteRemoto += 1;
         continue;
       }
+      const caja = await campoCajaSesion(c.cajaSesionId);
+      if (caja == null) continue;
       cobrosItems.push({
         local_id: c.id,
         cliente_id: rid,
         monto: c.monto,
+        metodo_pago: c.metodoPago,
         fecha: sqliteDateToIso(c.fecha),
+        ...caja,
       });
     }
     if (cobrosItems.length === 0) return;
@@ -456,21 +517,15 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
 
   await pushEntidad('pagosProveedor', summary, async () => {
     const pagosRaw = await pagosProveedorRepo.getDirty();
-    const items: {
-      local_id: number;
-      proveedor_id: string;
-      monto: number;
-      metodo_pago: string;
-      fecha: string;
-      nota: string | null;
-      comprobante_file_id: string | null;
-    }[] = [];
+    const items: Record<string, unknown>[] = [];
     for (const pago of pagosRaw) {
       const rid = await proveedoresRepo.getRemoteId(pago.proveedorId);
       if (!rid) {
         summary.movimientosProveedorOmitidosSinProveedorRemoto += 1;
         continue;
       }
+      const caja = await campoCajaSesion(pago.cajaSesionId);
+      if (caja == null) continue;
 
       // La foto del comprobante se sube ANTES de enviar el pago: el servidor solo recibe su id.
       let fileId = pago.comprobanteFileId;
@@ -502,12 +557,64 @@ export async function sincronizarPendientesConPulse(accessToken: string): Promis
         fecha: sqliteDateToIso(pago.fecha),
         nota: pago.nota,
         comprobante_file_id: fileId ?? null,
+        ...caja,
       });
     }
     if (items.length === 0) return;
     const batch = await postSync('POST pagos-proveedor', '/pagos-proveedor', accessToken, { items }, Crypto.randomUUID());
     await applyPagoProveedorResults(batch.results);
     summary.pagosProveedor = items.length;
+  });
+
+  await pushEntidad('movimientosCaja', summary, async () => {
+    const movs = await cajasRepo.getMovimientosDirty();
+    const items: Record<string, unknown>[] = [];
+    for (const m of movs) {
+      const ref = await cajasRepo.referenciaParaPush(m.cajaSesionId);
+      if ('esperar' in ref) continue;
+      if ('sinTurno' in ref) {
+        // El turno fue rechazado: el movimiento no tiene dónde ir en el servidor.
+        await cajasRepo.marcarMovimientoSynced(m.id, null);
+        continue;
+      }
+      items.push({
+        local_id: m.id,
+        caja_sesion_id: ref.remoteId,
+        tipo: m.tipo,
+        monto: m.monto,
+        concepto: m.concepto,
+        fecha: sqliteDateToIso(m.fecha),
+      });
+    }
+    if (items.length === 0) return;
+    const batch = await postSync('POST movimientos-caja', '/movimientos-caja', accessToken, { items }, Crypto.randomUUID());
+    for (const r of batch.results) {
+      if (r.remote_id && ['created', 'duplicate'].includes(r.status)) await cajasRepo.marcarMovimientoSynced(r.local_id, r.remote_id);
+    }
+    summary.movimientosCaja = items.length;
+  });
+
+  // Cierres AL FINAL: así el esperado que calcula el servidor ya incluye todo lo de este turno.
+  await pushEntidad('cajaSesiones', summary, async () => {
+    const cierres = await cajasRepo.getCierresPendientes();
+    if (cierres.length === 0) return;
+    // Un turno que llegó por pull se cierra con el local_id con el que lo conoce el servidor.
+    const localIdServidor = (x: { id: number; origenLocalId: number | null }) => x.origenLocalId ?? x.id;
+    const items = cierres.map((x) => ({
+      local_id: localIdServidor(x),
+      caja_id: x.cajaRemoteId,
+      monto_apertura: x.montoApertura,
+      abierta_at: sqliteDateToIso(x.abiertaAt),
+      cerrada_at: sqliteDateToIso(x.cerradaAt),
+      monto_contado: x.montoContado ?? 0,
+      nota_cierre: x.notaCierre,
+    }));
+    const batch = await postSync('POST caja-sesiones (cierres)', '/caja-sesiones', accessToken, { items }, Crypto.randomUUID());
+    for (const r of batch.results) {
+      const x = cierres.find((c) => localIdServidor(c) === r.local_id);
+      if (x && ['closed', 'unchanged', 'duplicate'].includes(r.status)) await cajasRepo.marcarCierreSynced(x.id);
+    }
+    summary.cajaSesiones += cierres.length;
   });
 
   await setPulseAccountLinked();

@@ -9,6 +9,7 @@ import { cobrosRepo } from '../database/repositories/cobrosRepo';
 import { proveedoresRepo } from '../database/repositories/proveedoresRepo';
 import { comprasProveedorRepo } from '../database/repositories/comprasProveedorRepo';
 import { pagosProveedorRepo } from '../database/repositories/pagosProveedorRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
 
 let inFlight = false;
 
@@ -23,6 +24,8 @@ export async function hasPendingChanges(): Promise<boolean> {
     proveedoresRepo.getDirty(),
     comprasProveedorRepo.getDirty(),
     pagosProveedorRepo.getDirty(),
+    cajasRepo.getDirty(),
+    cajasRepo.getMovimientosDirty(),
   ]);
   return pendientes.some((lista) => lista.length > 0);
 }

@@ -11,6 +11,9 @@ import {
   proveedores,
   comprasProveedor,
   pagosProveedor,
+  cajas,
+  cajaSesiones,
+  movimientosCaja,
   syncState,
   localTenants,
 } from './drizzle/schema';
@@ -69,6 +72,8 @@ async function tenantTieneCambiosSinSincronizar(tenantId: string): Promise<boole
     db.select({ id: proveedores.id }).from(proveedores).where(filtro(proveedores)).limit(1),
     db.select({ id: comprasProveedor.id }).from(comprasProveedor).where(filtro(comprasProveedor)).limit(1),
     db.select({ id: pagosProveedor.id }).from(pagosProveedor).where(filtro(pagosProveedor)).limit(1),
+    db.select({ id: cajaSesiones.id }).from(cajaSesiones).where(filtro(cajaSesiones)).limit(1),
+    db.select({ id: movimientosCaja.id }).from(movimientosCaja).where(filtro(movimientosCaja)).limit(1),
   ]);
   return resultados.some((r) => r.length > 0);
 }
@@ -80,6 +85,9 @@ async function purgarTenant(tenantId: string): Promise<void> {
   await db.delete(cobros).where(eq(cobros.tenantId, tenantId));
   await db.delete(comprasProveedor).where(eq(comprasProveedor.tenantId, tenantId));
   await db.delete(pagosProveedor).where(eq(pagosProveedor.tenantId, tenantId));
+  await db.delete(movimientosCaja).where(eq(movimientosCaja.tenantId, tenantId));
+  await db.delete(cajaSesiones).where(eq(cajaSesiones.tenantId, tenantId));
+  await db.delete(cajas).where(eq(cajas.tenantId, tenantId));
   await db.delete(productos).where(eq(productos.tenantId, tenantId));
   await db.delete(clientes).where(eq(clientes.tenantId, tenantId));
   await db.delete(unidadesMedida).where(eq(unidadesMedida.tenantId, tenantId));

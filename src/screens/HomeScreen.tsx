@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import {
   View,
   Text,
@@ -20,6 +21,8 @@ import { useDebounce } from 'use-debounce';
 import { productosRepo, type Producto } from '../database/repositories/productosRepo';
 import { clientesRepo } from '../database/repositories/clientesRepo';
 import { ventasRepo, type ComprobanteVenta } from '../database/repositories/ventasRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
+import type { TabParamList } from '../navigation/types';
 import { useCart } from '../features/carrito/useCart';
 import { useTheme } from '../context/ThemeContext';
 import type { ColorPalette } from '../theme';
@@ -35,6 +38,7 @@ export default function HomeScreen() {
   const { colors, isDark, toggleTheme } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const cart = useCart();
+  const navigation = useNavigation<BottomTabNavigationProp<TabParamList>>();
 
   const [productos, setProductos] = useState<Producto[]>([]);
   const [busqueda, setBusqueda] = useState('');
@@ -71,10 +75,18 @@ export default function HomeScreen() {
     cargarProductos();
   }, [cargarProductos]);
 
+  // Estado real de la caja: 'sin-cajas' = el negocio no usa cajas (queda el indicador manual de siempre).
+  const [estadoCaja, setEstadoCaja] = useState<'sin-cajas' | 'abierta' | 'cerrada'>('sin-cajas');
+  const cargarEstadoCaja = useCallback(async () => {
+    if (!(await cajasRepo.hayCajasConfiguradas())) setEstadoCaja('sin-cajas');
+    else setEstadoCaja((await cajasRepo.getSesionActualId()) != null ? 'abierta' : 'cerrada');
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       cargarProductos();
-    }, [cargarProductos])
+      void cargarEstadoCaja();
+    }, [cargarProductos, cargarEstadoCaja])
   );
 
   useEffect(() => {
@@ -83,6 +95,20 @@ export default function HomeScreen() {
 
   const handleFinalizarVenta = async () => {
     if (!cart.metodoPago) return;
+    const cajaSesionId = await cajasRepo.getSesionActualId();
+    if (cajaSesionId == null && (await cajasRepo.hayCajasConfiguradas())) {
+      Alert.alert('Caja cerrada', 'Abre la caja antes de vender, así la venta queda en el arqueo del turno.', [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Ir a Caja',
+          onPress: () => {
+            cart.cerrarCarrito();
+            navigation.navigate('Caja');
+          },
+        },
+      ]);
+      return;
+    }
     setFinalizando(true);
     try {
       const result = await ventasRepo.registrarConDetalle(
@@ -95,8 +121,8 @@ export default function HomeScreen() {
           ...(it.id > 0 && { productoId: it.id }),
         })),
         esFiado && clienteSeleccionado
-          ? { esFiado: true, clienteId: clienteSeleccionado.id }
-          : undefined
+          ? { esFiado: true, clienteId: clienteSeleccionado.id, cajaSesionId }
+          : { cajaSesionId }
       );
       cart.clearCart();
       setEsFiado(false);
@@ -178,16 +204,28 @@ export default function HomeScreen() {
             )}
           </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          style={[styles.cajaBadge, !cart.cajaAbierta && styles.cajaCerrada]}
-          onPress={cart.toggleCaja}
-          activeOpacity={0.8}
-        >
-          <View style={[styles.cajaPunto, cart.cajaAbierta && styles.cajaPuntoOn]} />
-          <Text style={styles.cajaTexto}>
-            {cart.cajaAbierta ? 'Caja abierta' : 'Caja cerrada'}
-          </Text>
-        </TouchableOpacity>
+        {estadoCaja === 'sin-cajas' ? (
+          <TouchableOpacity
+            style={[styles.cajaBadge, !cart.cajaAbierta && styles.cajaCerrada]}
+            onPress={cart.toggleCaja}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.cajaPunto, cart.cajaAbierta && styles.cajaPuntoOn]} />
+            <Text style={styles.cajaTexto}>
+              {cart.cajaAbierta ? 'Caja abierta' : 'Caja cerrada'}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          // Con cajas configuradas el indicador muestra el turno real; se abre/cierra en la pestaña Caja.
+          <TouchableOpacity
+            style={[styles.cajaBadge, estadoCaja === 'cerrada' && styles.cajaCerrada]}
+            onPress={() => navigation.navigate('Caja')}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.cajaPunto, estadoCaja === 'abierta' && styles.cajaPuntoOn]} />
+            <Text style={styles.cajaTexto}>{estadoCaja === 'abierta' ? 'Caja abierta' : 'Caja cerrada'}</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <TouchableOpacity

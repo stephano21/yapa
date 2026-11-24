@@ -15,6 +15,8 @@ const TABLAS_SINCRONIZABLES = new Set([
   'proveedores',
   'compras_proveedor',
   'pagos_proveedor',
+  'caja_sesiones',
+  'movimientos_caja',
 ]);
 
 /** Agrupa ráfagas de eventos (p. ej. una venta escribe varias filas) en un solo ciclo. */

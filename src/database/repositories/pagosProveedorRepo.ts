@@ -37,6 +37,8 @@ export const pagosProveedorRepo = {
     metodoPago: MetodoPagoProveedor;
     nota?: string;
     comprobanteUri?: string | null;
+    /** Turno de caja del que sale la plata (solo cuenta para el arqueo si es en efectivo). */
+    cajaSesionId?: number | null;
   }): Promise<number> => {
     if (!Number.isFinite(input.monto) || input.monto <= 0) throw new Error('Monto inválido');
     return db
@@ -50,6 +52,7 @@ export const pagosProveedorRepo = {
         nota: input.nota?.trim() || null,
         // El comprobante solo tiene sentido en transferencias.
         comprobanteUri: input.metodoPago === 'Transferencia' ? (input.comprobanteUri ?? null) : null,
+        cajaSesionId: input.cajaSesionId ?? null,
         dirty: 1,
         createdAt: sql`(datetime('now'))` as unknown as string,
       })

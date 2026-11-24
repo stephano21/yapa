@@ -50,6 +50,13 @@
       "when": 1790135677876,
       "tag": "0006_amused_shiver_man",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795478754044,
+      "tag": "0007_free_firestar",
+      "breakpoints": true
     }
   ]
 }

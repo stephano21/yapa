@@ -6,14 +6,23 @@ import { getCurrentTenantId } from '../tenantContext';
 
 export type Cobro = typeof cobros.$inferSelect;
 
+export type MetodoPagoCobro = 'Efectivo' | 'Transferencia';
+
 export const cobrosRepo = {
-  registrar: (clienteId: number, monto: number): Promise<number> =>
+  /** Solo los cobros en efectivo entran al cajón (cuentan en el arqueo del turno). */
+  registrar: (
+    clienteId: number,
+    monto: number,
+    opciones?: { metodoPago?: MetodoPagoCobro; cajaSesionId?: number | null }
+  ): Promise<number> =>
     db
       .insert(cobros)
       .values({
         clienteId,
         tenantId: getCurrentTenantId(),
         monto,
+        metodoPago: opciones?.metodoPago ?? 'Efectivo',
+        cajaSesionId: opciones?.cajaSesionId ?? null,
         fecha: getFechaHoraLocalParaDb(),
         dirty: 1,
         createdAt: sql`(datetime('now'))` as unknown as string,

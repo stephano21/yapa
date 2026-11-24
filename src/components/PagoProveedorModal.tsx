@@ -16,6 +16,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { X, ImagePlus, Trash2 } from 'lucide-react-native';
 import { pagosProveedorRepo, type MetodoPagoProveedor } from '../database/repositories/pagosProveedorRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
 import { useTheme } from '../context/ThemeContext';
 import type { ColorPalette } from '../theme';
 
@@ -76,6 +77,8 @@ export default function PagoProveedorModal({ visible, proveedor, onCerrar, onGua
         metodoPago: metodo,
         nota,
         comprobanteUri,
+        // Si se paga en efectivo, sale del cajón del turno abierto.
+        cajaSesionId: await cajasRepo.getSesionActualId(),
       });
       onGuardado();
     } catch (e) {

@@ -37,6 +37,8 @@ export const ventas = sqliteTable('ventas', {
   /** No nulo = esta venta ES un reverso (viene de un pull, nunca se crea localmente con esto seteado). */
   reversaDeVentaId: text('reversa_de_venta_id'),
   motivoReverso: text('motivo_reverso'),
+  /** Turno de caja local (caja_sesiones.id) en el que se registró. Null = sin caja (antes de cajas, o el negocio no usa cajas). */
+  cajaSesionId: integer('caja_sesion_id'),
   remoteId: text('remote_id'),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   syncedAt: text('synced_at'),
@@ -76,7 +78,11 @@ export const cobros = sqliteTable('cobros', {
   tenantId: text('tenant_id').notNull(),
   clienteId: integer('cliente_id').notNull(),
   monto: real('monto').notNull(),
+  /** Efectivo | Transferencia. Los cobros anteriores a este campo quedan como Efectivo. */
+  metodoPago: text('metodo_pago').notNull().default('Efectivo'),
   fecha: text('fecha').notNull(),
+  /** Turno de caja local (caja_sesiones.id) en el que se registró. Null = sin caja (antes de cajas, o el negocio no usa cajas). */
+  cajaSesionId: integer('caja_sesion_id'),
   remoteId: text('remote_id'),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   syncedAt: text('synced_at'),
@@ -137,6 +143,70 @@ export const pagosProveedor = sqliteTable('pagos_proveedor', {
   comprobanteUri: text('comprobante_uri'),
   comprobanteFileId: text('comprobante_file_id'),
   comprobanteUrl: text('comprobante_url'),
+  /** Turno de caja local (caja_sesiones.id) en el que se registró. Null = sin caja (antes de cajas, o el negocio no usa cajas). */
+  cajaSesionId: integer('caja_sesion_id'),
+  remoteId: text('remote_id'),
+  createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
+  syncedAt: text('synced_at'),
+  dirty: integer('dirty').notNull().default(1),
+});
+
+/**
+ * Cajas del negocio (las configura el Dueño en el panel web; acá solo llegan por pull).
+ * `remoteId` es la única identidad: la app nunca crea cajas.
+ */
+export const cajas = sqliteTable('cajas', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
+  remoteId: text('remote_id').notNull(),
+  nombre: text('nombre').notNull(),
+  montoAperturaSugerido: real('monto_apertura_sugerido').notNull().default(0),
+  activa: integer('activa').notNull().default(1),
+  /** Turno abierto en el servidor al momento del último pull (puede ser de otro teléfono). */
+  sesionAbiertaRemoteId: text('sesion_abierta_remote_id'),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/**
+ * Turno de caja: se abre con un fondo y se cierra contando el efectivo. Se crea en el teléfono
+ * (offline) y sube por /v1/sync/caja-sesiones: primero la apertura y, cuando se cierra, el cierre.
+ * También llegan por pull los turnos abiertos/cerrados en otros teléfonos.
+ */
+export const cajaSesiones = sqliteTable('caja_sesiones', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
+  cajaRemoteId: text('caja_remote_id').notNull(),
+  montoApertura: real('monto_apertura').notNull(),
+  abiertaAt: text('abierta_at').notNull(),
+  cerradaAt: text('cerrada_at'),
+  montoContado: real('monto_contado'),
+  notaCierre: text('nota_cierre'),
+  /** Calculados por el servidor; null para el Vendedor (arqueo ciego). */
+  montoEsperado: real('monto_esperado'),
+  diferencia: real('diferencia'),
+  /** Quién lo abrió, cuando el turno llega por pull (los propios no lo necesitan). */
+  abiertaPorUserId: text('abierta_por_user_id'),
+  /**
+   * local_id con el que el servidor conoce este turno, cuando NO se abrió en este teléfono (llegó
+   * por pull). El cierre se manda con ese local_id para que el servidor encuentre el turno.
+   */
+  origenLocalId: integer('origen_local_id'),
+  /** Motivo si el servidor rechazó la apertura (ej. caja inactiva). */
+  syncError: text('sync_error'),
+  remoteId: text('remote_id'),
+  updatedAt: text('updated_at').notNull().default(sql`(datetime('now'))`),
+  dirty: integer('dirty').notNull().default(1),
+});
+
+/** Ingreso / Retiro / Gasto de efectivo dentro de un turno (monto siempre positivo). */
+export const movimientosCaja = sqliteTable('movimientos_caja', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tenantId: text('tenant_id').notNull(),
+  cajaSesionId: integer('caja_sesion_id').notNull(),
+  tipo: text('tipo').notNull(),
+  monto: real('monto').notNull(),
+  concepto: text('concepto').notNull(),
+  fecha: text('fecha').notNull(),
   remoteId: text('remote_id'),
   createdAt: text('created_at').notNull().default(sql`(datetime('now'))`),
   syncedAt: text('synced_at'),

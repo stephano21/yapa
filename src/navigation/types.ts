@@ -8,6 +8,7 @@ export type RootStackParamList = {
 export type TabParamList = {
   Ventas: undefined;
   Inventario: undefined;
+  Caja: undefined;
   Balance: undefined;
   Sincronización: undefined;
 };

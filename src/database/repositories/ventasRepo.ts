@@ -21,6 +21,7 @@ export type VentaParaPush = {
   metodoPago: string;
   estado: string | null;
   clienteId: number | null;
+  cajaSesionId: number | null;
   lineas: VentaLineaParaPush[];
 };
 
@@ -65,7 +66,7 @@ export const ventasRepo = {
     total: number,
     metodoPago: string,
     items: ItemVentaInput[],
-    opciones?: { esFiado?: boolean; clienteId?: number }
+    opciones?: { esFiado?: boolean; clienteId?: number; cajaSesionId?: number | null }
   ): Promise<ComprobanteVenta> => {
     const tid = getCurrentTenantId();
     return db.transaction(async (tx) => {
@@ -76,7 +77,7 @@ export const ventasRepo = {
 
       const [{ ventaId }] = await tx
         .insert(ventas)
-        .values({ fecha, total, metodoPago, estado, clienteId, tenantId: tid })
+        .values({ fecha, total, metodoPago, estado, clienteId, tenantId: tid, cajaSesionId: opciones?.cajaSesionId ?? null })
         .returning({ ventaId: ventas.id });
 
       for (const it of items) {
@@ -303,6 +304,7 @@ export const ventasRepo = {
         metodoPago: v.metodoPago,
         estado: v.estado,
         clienteId: v.clienteId,
+        cajaSesionId: v.cajaSesionId,
         lineas,
       });
     }

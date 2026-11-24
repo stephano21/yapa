@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getPulseApiBase } from '../config/pulse';
 import { PulseAuthError, pulseAuthorizedHeaders } from './pulseAuth';
 import { ensureFreshAccessToken } from './pulseSession';
-import { parseJsonBody } from './httpUtils';
+import { decodeJwtRoles, parseJsonBody } from './httpUtils';
 import { db } from '../database/drizzle/client';
 import {
   productos,
@@ -17,6 +17,7 @@ import {
   pagosProveedor,
 } from '../database/drizzle/schema';
 import { syncStateRepo } from '../database/repositories/syncStateRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
 import { getFechaHoraLocalParaDb } from '../utils/dateLocal';
 import { getCurrentTenantId } from '../database/tenantContext';
 
@@ -29,6 +30,8 @@ export type PullSummary = {
   proveedores: number;
   comprasProveedor: number;
   pagosProveedor: number;
+  cajas: number;
+  cajaSesiones: number;
 };
 
 type PagedResponse<T> = { items: T[]; next_cursor: string | null };
@@ -84,6 +87,7 @@ type PulledVenta = {
   vendedor_email: string | null;
   reversa_de_venta_id: string | null;
   motivo_reverso: string | null;
+  caja_sesion_id?: string | null;
   created_at: string;
   lineas: PulledVentaLinea[];
 };
@@ -93,7 +97,9 @@ type PulledCobro = {
   local_id: number | null;
   cliente_id: string;
   monto: number;
+  metodo_pago?: string | null;
   fecha: string;
+  caja_sesion_id?: string | null;
   created_at: string;
 };
 
@@ -127,7 +133,32 @@ type PulledPagoProveedor = {
   nota: string | null;
   comprobante_file_id: string | null;
   comprobante_url: string | null;
+  caja_sesion_id?: string | null;
   created_at: string;
+};
+
+type PulledCaja = {
+  id: string;
+  nombre: string;
+  monto_apertura_sugerido: number;
+  activa: boolean;
+  sesion_abierta_id?: string | null;
+  updated_at: string;
+};
+
+type PulledCajaSesion = {
+  id: string;
+  local_id?: number | null;
+  caja_id: string;
+  abierta_por_user_id: string;
+  abierta_at: string;
+  monto_apertura: number;
+  cerrada_at?: string | null;
+  monto_contado?: number | null;
+  monto_esperado?: number | null;
+  diferencia?: number | null;
+  nota_cierre?: string | null;
+  updated_at: string;
 };
 
 function pullUrl(resource: string, params: Record<string, string>): string {
@@ -406,6 +437,7 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
       vendedorEmail: item.vendedor_email,
       reversaDeVentaId: item.reversa_de_venta_id,
       motivoReverso: item.motivo_reverso,
+      cajaSesionId: await cajasRepo.findLocalIdByRemote(item.caja_sesion_id),
       remoteId: item.id,
       createdAt: item.created_at,
       syncedAt: sql`(datetime('now'))` as unknown as string,
@@ -443,7 +475,9 @@ async function upsertCobro(item: PulledCobro): Promise<void> {
     tenantId: tid,
     clienteId: clienteLocalId,
     monto: item.monto,
+    metodoPago: item.metodo_pago ?? 'Efectivo',
     fecha: item.fecha,
+    cajaSesionId: await cajasRepo.findLocalIdByRemote(item.caja_sesion_id),
     remoteId: item.id,
     createdAt: item.created_at,
     syncedAt: sql`(datetime('now'))` as unknown as string,
@@ -530,6 +564,7 @@ async function upsertPagoProveedor(item: PulledPagoProveedor): Promise<void> {
     nota: item.nota ?? null,
     comprobanteFileId: item.comprobante_file_id ?? null,
     comprobanteUrl: item.comprobante_url ?? null,
+    cajaSesionId: await cajasRepo.findLocalIdByRemote(item.caja_sesion_id),
     remoteId: item.id,
     createdAt: item.created_at,
     syncedAt: sql`(datetime('now'))` as unknown as string,
@@ -562,8 +597,31 @@ async function ensureVentaLineaBackfillPull(): Promise<void> {
   }
 }
 
+/**
+ * El servidor oculta esperado/diferencia de los turnos al Vendedor (arqueo ciego). Si en este
+ * teléfono cambia el tipo de vista (otro usuario con otro rol inicia sesión), los turnos ya bajados
+ * quedarían con los datos de la vista anterior: se fuerza a bajarlos de nuevo completos.
+ */
+const VISTA_CAJA_PREFIX = 'yapa_caja_vista_';
+
+async function ensureVistaCajaActual(accessToken: string): Promise<void> {
+  const roles = decodeJwtRoles(accessToken);
+  const ciego = roles.includes('Vendedor') && !roles.some((r) => r === 'Dueno' || r === 'Gerente' || r === 'SuperAdmin');
+  const vista = ciego ? 'ciega' : 'completa';
+  const key = `${VISTA_CAJA_PREFIX}${getCurrentTenantId()}`;
+  try {
+    const anterior = await AsyncStorage.getItem(key);
+    if (anterior === vista) return;
+    await syncStateRepo.reset('caja-sesiones');
+    await AsyncStorage.setItem(key, vista);
+  } catch {
+    // si falla, el próximo ciclo lo reintenta; no bloquea el pull
+  }
+}
+
 export async function pullCatalogoDeSpulse(accessToken: string): Promise<PullSummary> {
   await ensureVentaLineaBackfillPull();
+  await ensureVistaCajaActual(accessToken);
   const productosCount = await pullResource<PulledProducto>(
     'productos',
     accessToken,
@@ -584,6 +642,17 @@ export async function pullCatalogoDeSpulse(accessToken: string): Promise<PullSum
     'updated_since',
     (i) => i.updated_at,
     upsertUnidad
+  );
+  // Cajas y turnos antes que las ventas/cobros/pagos: estos se enlazan a su turno local.
+  const cajasCount = await pullResource<PulledCaja>('cajas', accessToken, 'updated_since', (i) => i.updated_at, (i) =>
+    cajasRepo.upsertDesdePull(i)
+  );
+  const cajaSesionesCount = await pullResource<PulledCajaSesion>(
+    'caja-sesiones',
+    accessToken,
+    'updated_since',
+    (i) => i.updated_at,
+    (i) => cajasRepo.upsertSesionDesdePull(i)
   );
   const ventasCount = await pullResource<PulledVenta>(
     'ventas',
@@ -632,5 +701,7 @@ export async function pullCatalogoDeSpulse(accessToken: string): Promise<PullSum
     proveedores: proveedoresCount,
     comprasProveedor: comprasProveedorCount,
     pagosProveedor: pagosProveedorCount,
+    cajas: cajasCount,
+    cajaSesiones: cajaSesionesCount,
   };
 }

@@ -17,7 +17,8 @@ import {
 import { Share2, TrendingUp, DollarSign, FileText, UserPlus, X, Truck, Paperclip, ChevronRight } from 'lucide-react-native';
 import { ventasRepo } from '../database/repositories/ventasRepo';
 import { clientesRepo } from '../database/repositories/clientesRepo';
-import { cobrosRepo } from '../database/repositories/cobrosRepo';
+import { cobrosRepo, type MetodoPagoCobro } from '../database/repositories/cobrosRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
 import { productosRepo } from '../database/repositories/productosRepo';
 import { pagosProveedorRepo, type PagoProveedorConNombre } from '../database/repositories/pagosProveedorRepo';
 import { calcularGananciaEstimada } from '../domain/finanzas';
@@ -102,6 +103,7 @@ export default function BalanceScreen() {
   const [showCobroModal, setShowCobroModal] = useState(false);
   const [clienteParaCobro, setClienteParaCobro] = useState<{ id: number; nombre: string; deuda: number } | null>(null);
   const [montoCobro, setMontoCobro] = useState('');
+  const [metodoCobro, setMetodoCobro] = useState<MetodoPagoCobro>('Efectivo');
   const [showDetalleCliente, setShowDetalleCliente] = useState(false);
   const [clienteDetalle, setClienteDetalle] = useState<{ id: number; nombre: string; deuda: number } | null>(null);
   const [comprobantesFiados, setComprobantesFiados] = useState<ComprobanteVenta[]>([]);
@@ -260,6 +262,7 @@ export default function BalanceScreen() {
   const abrirCobro = useCallback((cliente: { id: number; nombre: string; deuda: number }) => {
     setClienteParaCobro(cliente);
     setMontoCobro(cliente.deuda.toFixed(2));
+    setMetodoCobro('Efectivo');
     setShowCobroModal(true);
   }, []);
 
@@ -267,12 +270,16 @@ export default function BalanceScreen() {
     if (!clienteParaCobro) return;
     const monto = parseFloat(montoCobro.replace(',', '.'));
     if (!Number.isFinite(monto) || monto <= 0) return;
-    await cobrosRepo.registrar(clienteParaCobro.id, monto);
+    // En efectivo entra al cajón: queda en el turno de caja abierto (si lo hay).
+    await cobrosRepo.registrar(clienteParaCobro.id, monto, {
+      metodoPago: metodoCobro,
+      cajaSesionId: await cajasRepo.getSesionActualId(),
+    });
     setShowCobroModal(false);
     setClienteParaCobro(null);
     setMontoCobro('');
     cargar();
-  }, [clienteParaCobro, montoCobro, cargar]);
+  }, [clienteParaCobro, montoCobro, metodoCobro, cargar]);
 
   useEffect(() => {
     cargar();
@@ -686,6 +693,19 @@ export default function BalanceScreen() {
                   placeholder="0.00"
                   placeholderTextColor={colors.textoSuave}
                 />
+                <Text style={styles.modalCobroLabel}>Cómo pagó</Text>
+                <View style={styles.metodosCobro}>
+                  {(['Efectivo', 'Transferencia'] as const).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.chipMetodo, metodoCobro === m && styles.chipMetodoActivo]}
+                      onPress={() => setMetodoCobro(m)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.chipMetodoTexto, metodoCobro === m && styles.chipMetodoTextoActivo]}>{m}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
                 <TouchableOpacity style={styles.modalCobroBtn} onPress={guardarCobro}>
                   <Text style={styles.modalCobroBtnTexto}>Registrar cobro</Text>
                 </TouchableOpacity>
@@ -700,6 +720,19 @@ export default function BalanceScreen() {
 
 function createStyles(colors: ColorPalette) {
   return StyleSheet.create({
+  metodosCobro: { flexDirection: 'row', gap: 10 },
+  chipMetodo: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.borde,
+    alignItems: 'center',
+    backgroundColor: colors.fondo,
+  },
+  chipMetodoActivo: { backgroundColor: colors.verde, borderColor: colors.verde },
+  chipMetodoTexto: { fontSize: 15, fontWeight: '600', color: colors.texto },
+  chipMetodoTextoActivo: { color: colors.onPrimario },
   contenedor: {
     flex: 1,
     backgroundColor: colors.fondo,
