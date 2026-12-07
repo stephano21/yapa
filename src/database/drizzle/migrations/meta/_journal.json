@@ -1,0 +1,69 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1780805570658,
+      "tag": "0000_ordinary_spacker_dave",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1785083974007,
+      "tag": "0001_salty_lilandra",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1789968886741,
+      "tag": "0002_noisy_plazm",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1789971700959,
+      "tag": "0003_next_victor_mancha",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1789990228456,
+      "tag": "0004_absent_matthew_murdock",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1790097021676,
+      "tag": "0005_volatile_infant_terrible",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1790135677876,
+      "tag": "0006_amused_shiver_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795548755332,
+      "tag": "0007_superb_shotgun",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796615908715,
+      "tag": "0008_venta_vendedor_nombre",
+      "breakpoints": true
+    }
+  ]
+}

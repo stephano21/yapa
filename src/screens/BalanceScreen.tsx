@@ -1,39 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
+  Alert,
   Share,
   ScrollView,
   Modal,
   Pressable,
   TextInput,
 } from 'react-native';
-import { Share2, TrendingUp, DollarSign, FileText, UserPlus, X } from 'lucide-react-native';
-import {
-  getResumenHoy,
-  getResumenPorFecha,
-  getGananciaEstimadaHoy,
-  getGananciaEstimadaPorFecha,
-  getVentasDelDiaConId,
-  getVentasDelDiaConIdPorFecha,
-  getComprobantePorId,
-  getDiasConVentas,
-  getClientesConDeuda,
-  getVentasFiadasPorCliente,
-  getSaldoCliente,
-  registrarCobro,
-  setDeudaInicial,
-  addSaldoAFavor,
-} from '../database/db';
+import { Share2, TrendingUp, DollarSign, FileText, UserPlus, X, Truck, Paperclip, ChevronRight } from 'lucide-react-native';
+import { ventasRepo } from '../database/repositories/ventasRepo';
+import { clientesRepo } from '../database/repositories/clientesRepo';
+import { cobrosRepo, type MetodoPagoCobro } from '../database/repositories/cobrosRepo';
+import { cajasRepo } from '../database/repositories/cajasRepo';
+import { productosRepo } from '../database/repositories/productosRepo';
+import { pagosProveedorRepo, type PagoProveedorConNombre } from '../database/repositories/pagosProveedorRepo';
+import { calcularGananciaEstimada } from '../domain/finanzas';
 import { useTheme } from '../context/ThemeContext';
 import type { ColorPalette } from '../theme';
 import ComprobanteModal from '../components/ComprobanteModal';
-import type { ComprobanteVenta } from '../database/db';
+import type { ComprobanteVenta } from '../database/repositories/ventasRepo';
 import { getFechaLocalYYYYMMDD } from '../utils/dateLocal';
+import { useAuth } from '../context/AuthContext';
+import type { RootStackParamList } from '../navigation/types';
 
 function formatHora(iso: string): string {
   return new Date(iso).toLocaleTimeString('es-EC', {
@@ -81,21 +76,34 @@ function agruparComprobantesPorFecha(
     .map(([fecha, comprobantesDelDia]) => ({ fecha, comprobantes: comprobantesDelDia }));
 }
 
+type ResumenBalance = {
+  totalVentas: number;
+  totalCobrado: number;
+  totalFiado: number;
+  porMetodo: Record<string, number>;
+  cantidadVentas: number;
+  gananciaEstimada: number;
+  ventasDelDia: { id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null; vendedor_nombre: string | null }[];
+  diasAnteriores: { fecha: string; totalVentas: number; cantidadVentas: number }[];
+  clientesConDeuda: { id: number; nombre: string; deuda: number }[];
+  /** Lo pagado a proveedores en el día: se resta del total vendido para el neto. */
+  totalPagadoProveedores: number;
+  pagosProveedorDelDia: PagoProveedorConNombre[];
+};
+
 export default function BalanceScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { esDueno } = useAuth();
 
-  const [totalVentas, setTotalVentas] = useState(0);
-  const [totalCobrado, setTotalCobrado] = useState(0);
-  const [totalFiado, setTotalFiado] = useState(0);
-  const [porMetodo, setPorMetodo] = useState<Record<string, number>>({});
-  const [cantidadVentas, setCantidadVentas] = useState(0);
-  const [clientesConDeuda, setClientesConDeuda] = useState<
-    { id: number; nombre: string; deuda: number }[]
-  >([]);
+  const [resumen, setResumen] = useState<ResumenBalance | null>(null);
+  const [cargando, setCargando] = useState(true);
+
   const [showCobroModal, setShowCobroModal] = useState(false);
   const [clienteParaCobro, setClienteParaCobro] = useState<{ id: number; nombre: string; deuda: number } | null>(null);
   const [montoCobro, setMontoCobro] = useState('');
+  const [metodoCobro, setMetodoCobro] = useState<MetodoPagoCobro>('Efectivo');
   const [showDetalleCliente, setShowDetalleCliente] = useState(false);
   const [clienteDetalle, setClienteDetalle] = useState<{ id: number; nombre: string; deuda: number } | null>(null);
   const [comprobantesFiados, setComprobantesFiados] = useState<ComprobanteVenta[]>([]);
@@ -109,18 +117,22 @@ export default function BalanceScreen() {
   const [montoCargaPrevia, setMontoCargaPrevia] = useState('');
   const [showAbonoFavor, setShowAbonoFavor] = useState(false);
   const [montoAbonoFavor, setMontoAbonoFavor] = useState('');
-  const [gananciaEstimada, setGananciaEstimada] = useState(0);
-  const [ventasDelDia, setVentasDelDia] = useState<
-    { id: number; fecha: string; total: number; metodo_pago: string }[]
-  >([]);
-  const [cargando, setCargando] = useState(true);
-  const [comprobanteSeleccionado, setComprobanteSeleccionado] =
-    useState<ComprobanteVenta | null>(null);
+  const [comprobanteSeleccionado, setComprobanteSeleccionado] = useState<ComprobanteVenta | null>(null);
   const [showComprobante, setShowComprobante] = useState(false);
   const [fechaSeleccionada, setFechaSeleccionada] = useState<string | null>(null);
-  const [diasAnteriores, setDiasAnteriores] = useState<
-    { fecha: string; totalVentas: number; cantidadVentas: number }[]
-  >([]);
+
+  const totalVentas = resumen?.totalVentas ?? 0;
+  const totalCobrado = resumen?.totalCobrado ?? 0;
+  const totalFiado = resumen?.totalFiado ?? 0;
+  const porMetodo = resumen?.porMetodo ?? {};
+  const cantidadVentas = resumen?.cantidadVentas ?? 0;
+  const gananciaEstimada = resumen?.gananciaEstimada ?? 0;
+  const ventasDelDia = resumen?.ventasDelDia ?? [];
+  const diasAnteriores = resumen?.diasAnteriores ?? [];
+  const clientesConDeuda = resumen?.clientesConDeuda ?? [];
+  const totalPagadoProveedores = resumen?.totalPagadoProveedores ?? 0;
+  const pagosProveedorDelDia = resumen?.pagosProveedorDelDia ?? [];
+  const netoDelDia = totalVentas - totalPagadoProveedores;
 
   const esHoy = fechaSeleccionada === null;
   const fechaParaCargar = fechaSeleccionada ?? getFechaLocalYYYYMMDD();
@@ -128,29 +140,46 @@ export default function BalanceScreen() {
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
-      const [resumen, ganancia, ventas, dias, deudas] = await Promise.all([
-        esHoy ? getResumenHoy() : getResumenPorFecha(fechaParaCargar),
-        esHoy ? getGananciaEstimadaHoy() : getGananciaEstimadaPorFecha(fechaParaCargar),
-        esHoy ? getVentasDelDiaConId() : getVentasDelDiaConIdPorFecha(fechaParaCargar),
-        getDiasConVentas(30),
-        getClientesConDeuda(),
+      const [resumenVentas, ventas, dias, deudas, todosProductos, resumenPagos, pagosDelDia] = await Promise.all([
+        ventasRepo.getResumenPorFecha(fechaParaCargar),
+        ventasRepo.getDelDiaConId(esHoy ? undefined : fechaParaCargar),
+        ventasRepo.getDiasConVentas(30),
+        clientesRepo.getConBalance(),
+        productosRepo.getAll(),
+        pagosProveedorRepo.getResumenPorFecha(fechaParaCargar),
+        pagosProveedorRepo.getDelDia(fechaParaCargar),
       ]);
-      setTotalVentas(resumen.totalVentas);
-      setTotalCobrado(resumen.totalCobrado);
-      setTotalFiado(resumen.totalFiado);
-      setPorMetodo(resumen.porMetodo);
-      setCantidadVentas(resumen.cantidadVentas);
-      setClientesConDeuda(deudas);
-      setGananciaEstimada(ganancia);
-      setVentasDelDia(ventas);
-      setDiasAnteriores(dias);
+      const gananciaEstimada = calcularGananciaEstimada(
+        resumenVentas.totalVentas,
+        todosProductos.map((p) => ({
+          precioVenta: p.precioVenta,
+          precioCosto: p.precioCosto,
+          precioMinimo: p.precioMinimo,
+        }))
+      );
+      setResumen({
+        totalVentas: resumenVentas.totalVentas,
+        totalCobrado: resumenVentas.totalCobrado,
+        totalFiado: resumenVentas.totalFiadoPendiente,
+        porMetodo: resumenVentas.porMetodo,
+        cantidadVentas: resumenVentas.cantidadVentas,
+        gananciaEstimada,
+        ventasDelDia: ventas,
+        diasAnteriores: dias,
+        clientesConDeuda: deudas.map((d) => ({ id: d.id, nombre: d.nombre, deuda: d.balance })),
+        totalPagadoProveedores: resumenPagos.totalPagado,
+        pagosProveedorDelDia: pagosDelDia,
+      });
+    } catch (e) {
+      console.warn('[BalanceScreen] cargar', e);
+      Alert.alert('Balance', 'No se pudo cargar el balance. Intenta de nuevo.');
     } finally {
       setCargando(false);
     }
   }, [esHoy, fechaParaCargar]);
 
   const abrirComprobante = useCallback(async (ventaId: number) => {
-    const comp = await getComprobantePorId(ventaId);
+    const comp = await ventasRepo.getComprobantePorId(ventaId);
     if (comp) {
       setComprobanteSeleccionado(comp);
       setShowComprobante(true);
@@ -178,13 +207,13 @@ export default function BalanceScreen() {
     setComprobantesFiados([]);
     setSaldoDetalle(null);
     try {
-      const [ventas, saldo] = await Promise.all([
-        getVentasFiadasPorCliente(cliente.id),
-        getSaldoCliente(cliente.id),
+      const [ventasFiadas, saldo] = await Promise.all([
+        ventasRepo.getFiadasPorCliente(cliente.id),
+        clientesRepo.getSaldoDetalle(cliente.id),
       ]);
       setSaldoDetalle(saldo);
       const comprobantes = await Promise.all(
-        ventas.map((v) => getComprobantePorId(v.id))
+        ventasFiadas.map((v) => ventasRepo.getComprobantePorId(v.id))
       );
       setComprobantesFiados(comprobantes.filter((c): c is ComprobanteVenta => c != null));
     } finally {
@@ -208,10 +237,10 @@ export default function BalanceScreen() {
     if (!clienteDetalle) return;
     const monto = parseFloat(montoCargaPrevia.replace(',', '.'));
     if (!Number.isFinite(monto) || monto < 0) return;
-    await setDeudaInicial(clienteDetalle.id, monto);
+    await clientesRepo.setDeudaInicial(clienteDetalle.id, monto);
     setShowCargaPrevia(false);
     setMontoCargaPrevia('');
-    const saldo = await getSaldoCliente(clienteDetalle.id);
+    const saldo = await clientesRepo.getSaldoDetalle(clienteDetalle.id);
     setSaldoDetalle(saldo);
     setClienteDetalle((c) => (c ? { ...c, deuda: saldo.balance } : null));
     cargar();
@@ -221,10 +250,10 @@ export default function BalanceScreen() {
     if (!clienteDetalle) return;
     const monto = parseFloat(montoAbonoFavor.replace(',', '.'));
     if (!Number.isFinite(monto) || monto <= 0) return;
-    await addSaldoAFavor(clienteDetalle.id, monto);
+    await clientesRepo.addSaldoAFavor(clienteDetalle.id, monto);
     setShowAbonoFavor(false);
     setMontoAbonoFavor('');
-    const saldo = await getSaldoCliente(clienteDetalle.id);
+    const saldo = await clientesRepo.getSaldoDetalle(clienteDetalle.id);
     setSaldoDetalle(saldo);
     setClienteDetalle((c) => (c ? { ...c, deuda: saldo.balance } : null));
     cargar();
@@ -233,6 +262,7 @@ export default function BalanceScreen() {
   const abrirCobro = useCallback((cliente: { id: number; nombre: string; deuda: number }) => {
     setClienteParaCobro(cliente);
     setMontoCobro(cliente.deuda.toFixed(2));
+    setMetodoCobro('Efectivo');
     setShowCobroModal(true);
   }, []);
 
@@ -240,12 +270,16 @@ export default function BalanceScreen() {
     if (!clienteParaCobro) return;
     const monto = parseFloat(montoCobro.replace(',', '.'));
     if (!Number.isFinite(monto) || monto <= 0) return;
-    await registrarCobro(clienteParaCobro.id, monto);
+    // En efectivo entra al cajón: queda en el turno de caja abierto (si lo hay).
+    await cobrosRepo.registrar(clienteParaCobro.id, monto, {
+      metodoPago: metodoCobro,
+      cajaSesionId: await cajasRepo.getSesionActualId(),
+    });
     setShowCobroModal(false);
     setClienteParaCobro(null);
     setMontoCobro('');
     cargar();
-  }, [clienteParaCobro, montoCobro, cargar]);
+  }, [clienteParaCobro, montoCobro, metodoCobro, cargar]);
 
   useEffect(() => {
     cargar();
@@ -271,7 +305,11 @@ export default function BalanceScreen() {
           ? '¡Ventas en alza! 📈'
           : '¡Buen día! 👍'
         : 'Sin ventas hoy.';
-    return `Reporte Yapa de hoy: Total $${totalVentas.toFixed(2)}${detalle}.${cobradoFiado} ${frase}`;
+    const proveedoresTexto =
+      totalPagadoProveedores > 0
+        ? ` Pagos a proveedores: -$${totalPagadoProveedores.toFixed(2)}. Neto del día: $${netoDelDia.toFixed(2)}.`
+        : '';
+    return `Reporte Yapa de hoy: Total $${totalVentas.toFixed(2)}${detalle}.${cobradoFiado}${proveedoresTexto} ${frase}`;
   };
 
   const compartirCierre = async () => {
@@ -335,6 +373,20 @@ export default function BalanceScreen() {
             )}
           </View>
         )}
+        {totalPagadoProveedores > 0 && (
+          <View style={styles.netoWrap}>
+            <View style={styles.netoFila}>
+              <Text style={styles.netoLabel}>Pagos a proveedores</Text>
+              <Text style={styles.netoPagos}>−${totalPagadoProveedores.toFixed(2)}</Text>
+            </View>
+            <View style={styles.netoFila}>
+              <Text style={styles.netoLabelFuerte}>{esHoy ? 'Neto del día' : 'Neto'}</Text>
+              <Text style={[styles.netoValor, netoDelDia < 0 && styles.netoNegativo]}>
+                {netoDelDia < 0 ? '−' : ''}${Math.abs(netoDelDia).toFixed(2)}
+              </Text>
+            </View>
+          </View>
+        )}
       </View>
 
       <View style={styles.cardSecundario}>
@@ -375,6 +427,9 @@ export default function BalanceScreen() {
                 <Text style={styles.filaComprobanteHora}>
                   {formatHora(v.fecha)} · ${v.total.toFixed(2)} · {v.metodo_pago}
                 </Text>
+                {esDueno && (v.vendedor_nombre || v.vendedor_email) && (
+                  <Text style={styles.filaComprobanteVendedor}>{v.vendedor_nombre || v.vendedor_email}</Text>
+                )}
               </View>
             </TouchableOpacity>
           ))}
@@ -387,6 +442,41 @@ export default function BalanceScreen() {
           <Text style={styles.btnCompartirTexto}>Compartir cierre</Text>
         </TouchableOpacity>
       )}
+
+      {pagosProveedorDelDia.length > 0 && (
+        <View style={styles.seccionComprobantes}>
+          <Text style={styles.seccionTitulo}>{esHoy ? 'Pagos a proveedores del día' : 'Pagos a proveedores'}</Text>
+          {pagosProveedorDelDia.map((g) => (
+            <View key={g.id} style={styles.filaComprobante}>
+              <Truck size={20} color={colors.naranja} />
+              <View style={styles.filaComprobanteInfo}>
+                <Text style={styles.filaComprobanteNum} numberOfLines={1}>
+                  {g.proveedor_nombre ?? 'Proveedor'}
+                </Text>
+                <Text style={styles.filaComprobanteHora}>
+                  {formatHora(g.fecha)} · {g.metodo_pago}
+                  {g.nota ? ` · ${g.nota}` : ''}
+                </Text>
+              </View>
+              {g.comprobante_uri || g.comprobante_url ? <Paperclip size={16} color={colors.verde} /> : null}
+              <Text style={styles.pagoMonto}>−${g.monto.toFixed(2)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      <TouchableOpacity
+        style={styles.btnProveedores}
+        onPress={() => navigation.navigate('Proveedores')}
+        activeOpacity={0.8}
+      >
+        <Truck size={22} color={colors.verde} />
+        <View style={styles.btnProveedoresInfo}>
+          <Text style={styles.btnProveedoresTitulo}>Proveedores</Text>
+          <Text style={styles.btnProveedoresSub}>Registra pagos y cuentas por pagar</Text>
+        </View>
+        <ChevronRight size={20} color={colors.textoSuave} />
+      </TouchableOpacity>
 
       {clientesConDeuda.length > 0 && (
         <View style={styles.seccionDeudas}>
@@ -442,6 +532,7 @@ export default function BalanceScreen() {
           setShowComprobante(false);
           setComprobanteSeleccionado(null);
         }}
+        onReversado={cargar}
       />
 
       <Modal visible={showDetalleCliente} transparent animationType="slide">
@@ -455,38 +546,43 @@ export default function BalanceScreen() {
             </View>
             {clienteDetalle && (
               <>
-                <Text style={styles.modalCobroCliente}>{clienteDetalle.nombre}</Text>
-                {saldoDetalle && (
-                  <>
-                    {saldoDetalle.deuda_inicial > 0 && (
-                      <Text style={styles.modalDetalleDeudaInicial}>Deuda inicial (antes del app): ${saldoDetalle.deuda_inicial.toFixed(2)}</Text>
-                    )}
-                    {saldoDetalle.saldo_a_favor > 0 && (
-                      <Text style={styles.modalDetalleSaldoFavor}>Saldo a favor: ${saldoDetalle.saldo_a_favor.toFixed(2)}</Text>
-                    )}
-                  </>
-                )}
-                <Text style={styles.modalDetalleDeuda}>
-                  {clienteDetalle.deuda > 0
-                    ? `Deuda total: $${clienteDetalle.deuda.toFixed(2)}`
-                    : clienteDetalle.deuda < 0
-                      ? `Saldo a favor: $${Math.abs(clienteDetalle.deuda).toFixed(2)}`
-                      : 'Al día'}
-                </Text>
-                <View style={styles.detalleAccionesCuenta}>
-                  <TouchableOpacity style={styles.detalleBtnSecundario} onPress={() => { setMontoCargaPrevia(''); setShowCargaPrevia(true); }}>
-                    <Text style={styles.detalleBtnSecundarioTexto}>Cargar cuenta previa</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.detalleBtnSecundario} onPress={() => { setMontoAbonoFavor(''); setShowAbonoFavor(true); }}>
-                    <Text style={styles.detalleBtnSecundarioTexto}>Abonar a favor</Text>
-                  </TouchableOpacity>
-                </View>
-                <Text style={styles.modalDetalleSubtitulo}>Comprobantes fiados (detalle de facturas)</Text>
-                {cargandoDetalle ? (
-                  <ActivityIndicator size="small" color={colors.verde} style={styles.detalleLoader} />
-                ) : (
-                  <ScrollView style={styles.modalDetalleLista} showsVerticalScrollIndicator={false}>
-                    {agruparComprobantesPorFecha(comprobantesFiados).map(({ fecha, comprobantes: compsDelDia }) => (
+                <ScrollView
+                  style={styles.modalDetalleScroll}
+                  contentContainerStyle={styles.modalDetalleScrollContent}
+                  nestedScrollEnabled
+                  showsVerticalScrollIndicator
+                >
+                  <Text style={styles.modalCobroCliente}>{clienteDetalle.nombre}</Text>
+                  {saldoDetalle && (
+                    <>
+                      {saldoDetalle.deuda_inicial > 0 && (
+                        <Text style={styles.modalDetalleDeudaInicial}>Deuda inicial (antes del app): ${saldoDetalle.deuda_inicial.toFixed(2)}</Text>
+                      )}
+                      {saldoDetalle.saldo_a_favor > 0 && (
+                        <Text style={styles.modalDetalleSaldoFavor}>Saldo a favor: ${saldoDetalle.saldo_a_favor.toFixed(2)}</Text>
+                      )}
+                    </>
+                  )}
+                  <Text style={styles.modalDetalleDeuda}>
+                    {clienteDetalle.deuda > 0
+                      ? `Deuda total: $${clienteDetalle.deuda.toFixed(2)}`
+                      : clienteDetalle.deuda < 0
+                        ? `Saldo a favor: $${Math.abs(clienteDetalle.deuda).toFixed(2)}`
+                        : 'Al día'}
+                  </Text>
+                  <View style={styles.detalleAccionesCuenta}>
+                    <TouchableOpacity style={styles.detalleBtnSecundario} onPress={() => { setMontoCargaPrevia(''); setShowCargaPrevia(true); }}>
+                      <Text style={styles.detalleBtnSecundarioTexto}>Cargar cuenta previa</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.detalleBtnSecundario} onPress={() => { setMontoAbonoFavor(''); setShowAbonoFavor(true); }}>
+                      <Text style={styles.detalleBtnSecundarioTexto}>Abonar a favor</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.modalDetalleSubtitulo}>Comprobantes fiados (detalle de facturas)</Text>
+                  {cargandoDetalle ? (
+                    <ActivityIndicator size="small" color={colors.verde} style={styles.detalleLoader} />
+                  ) : (
+                    agruparComprobantesPorFecha(comprobantesFiados).map(({ fecha, comprobantes: compsDelDia }) => (
                       <View key={fecha} style={styles.detalleGrupoFecha}>
                         <Text style={styles.detalleFechaHeader}>{formatFechaCompleta(fecha + 'T12:00:00')}</Text>
                         {compsDelDia.map((comp) => (
@@ -509,11 +605,11 @@ export default function BalanceScreen() {
                           </View>
                         ))}
                       </View>
-                    ))}
-                  </ScrollView>
-                )}
+                    ))
+                  )}
+                </ScrollView>
                 {clienteDetalle.deuda > 0 && (
-                  <TouchableOpacity style={styles.modalCobroBtn} onPress={abrirCobroDesdeDetalle}>
+                  <TouchableOpacity style={[styles.modalCobroBtn, styles.modalDetalleBtnCobro]} onPress={abrirCobroDesdeDetalle}>
                     <Text style={styles.modalCobroBtnTexto}>Registrar cobro</Text>
                   </TouchableOpacity>
                 )}
@@ -597,6 +693,19 @@ export default function BalanceScreen() {
                   placeholder="0.00"
                   placeholderTextColor={colors.textoSuave}
                 />
+                <Text style={styles.modalCobroLabel}>Cómo pagó</Text>
+                <View style={styles.metodosCobro}>
+                  {(['Efectivo', 'Transferencia'] as const).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.chipMetodo, metodoCobro === m && styles.chipMetodoActivo]}
+                      onPress={() => setMetodoCobro(m)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.chipMetodoTexto, metodoCobro === m && styles.chipMetodoTextoActivo]}>{m}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
                 <TouchableOpacity style={styles.modalCobroBtn} onPress={guardarCobro}>
                   <Text style={styles.modalCobroBtnTexto}>Registrar cobro</Text>
                 </TouchableOpacity>
@@ -611,6 +720,19 @@ export default function BalanceScreen() {
 
 function createStyles(colors: ColorPalette) {
   return StyleSheet.create({
+  metodosCobro: { flexDirection: 'row', gap: 10 },
+  chipMetodo: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.borde,
+    alignItems: 'center',
+    backgroundColor: colors.fondo,
+  },
+  chipMetodoActivo: { backgroundColor: colors.verde, borderColor: colors.verde },
+  chipMetodoTexto: { fontSize: 15, fontWeight: '600', color: colors.texto },
+  chipMetodoTextoActivo: { color: colors.onPrimario },
   contenedor: {
     flex: 1,
     backgroundColor: colors.fondo,
@@ -696,6 +818,71 @@ function createStyles(colors: ColorPalette) {
     fontSize: 14,
     color: colors.naranja,
     fontWeight: '600',
+  },
+  netoWrap: {
+    alignSelf: 'stretch',
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: colors.borde,
+    gap: 6,
+  },
+  netoFila: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  netoLabel: {
+    fontSize: 14,
+    color: colors.textoSuave,
+  },
+  netoPagos: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.naranja,
+  },
+  netoLabelFuerte: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.texto,
+  },
+  netoValor: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: colors.verde,
+  },
+  netoNegativo: {
+    color: colors.naranja,
+  },
+  pagoMonto: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.naranja,
+  },
+  btnProveedores: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    backgroundColor: colors.superficie,
+    borderRadius: 12,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: colors.borde,
+  },
+  btnProveedoresInfo: {
+    flex: 1,
+  },
+  btnProveedoresTitulo: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.texto,
+  },
+  btnProveedoresSub: {
+    fontSize: 13,
+    color: colors.textoSuave,
+    marginTop: 2,
   },
   cardSecundario: {
     flexDirection: 'row',
@@ -784,6 +971,11 @@ function createStyles(colors: ColorPalette) {
     color: colors.textoSuave,
     marginTop: 2,
   },
+  filaComprobanteVendedor: {
+    fontSize: 11,
+    color: colors.textoSuave,
+    marginTop: 1,
+  },
   seccionDeudas: {
     marginBottom: 24,
   },
@@ -832,7 +1024,7 @@ function createStyles(colors: ColorPalette) {
     padding: 20,
     borderWidth: 1,
     borderColor: colors.borde,
-    maxHeight: '80%',
+    maxHeight: '85%',
   },
   modalDetalleDeuda: {
     fontSize: 18,
@@ -875,9 +1067,14 @@ function createStyles(colors: ColorPalette) {
     color: colors.textoSuave,
     marginBottom: 10,
   },
-  modalDetalleLista: {
-    maxHeight: 220,
-    marginBottom: 16,
+  modalDetalleScroll: {
+    flexShrink: 1,
+  },
+  modalDetalleScrollContent: {
+    paddingBottom: 4,
+  },
+  modalDetalleBtnCobro: {
+    marginTop: 14,
   },
   detalleGrupoFecha: {
     marginBottom: 16,

@@ -10,12 +10,17 @@ import {
   Image,
   ActivityIndicator,
   Alert,
+  TextInput,
+  Pressable,
 } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 import * as Sharing from 'expo-sharing';
-import { X, Share2, Image as ImageIcon } from 'lucide-react-native';
+import { X, Share2, Image as ImageIcon, RotateCcw } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
-import type { ComprobanteVenta } from '../database/db';
+import { useAuth } from '../context/AuthContext';
+import { ventasRepo, type ComprobanteVenta } from '../database/repositories/ventasRepo';
+import { reversarVenta } from '../api/pulseVentas';
+import { PulseAuthError } from '../api/pulseAuth';
 import type { ColorPalette } from '../theme';
 
 function formatFecha(iso: string): string {
@@ -35,7 +40,7 @@ function generarTextoComprobante(c: ComprobanteVenta): string {
     'COMPROBANTE DE VENTA',
     `Nº ${String(c.id).padStart(6, '0')}`,
     `Fecha: ${formatFecha(c.fecha)}`,
-    `Método de pago: ${c.metodo_pago}`,
+    `Método de pago: ${c.metodoPago}`,
     '',
     'Descripción          Cant.   P.Unit    Subtotal',
     '----------------------------------------------',
@@ -58,13 +63,73 @@ type Props = {
   visible: boolean;
   comprobante: ComprobanteVenta | null;
   onCerrar: () => void;
+  /** Se llama después de un reverso exitoso — el que llama debe recargar sus datos (el comprobante en pantalla queda desactualizado). */
+  onReversado?: () => void;
 };
 
-export default function ComprobanteModal({ visible, comprobante, onCerrar }: Props) {
+export default function ComprobanteModal({ visible, comprobante, onCerrar, onReversado }: Props) {
   const { colors } = useTheme();
   const styles = React.useMemo(() => createStyles(colors), [colors]);
+  const { accessToken } = useAuth();
   const captureRefView = useRef<View>(null);
   const [capturando, setCapturando] = useState(false);
+
+  const [showReversar, setShowReversar] = useState(false);
+  const [cargandoRestantes, setCargandoRestantes] = useState(false);
+  const [restantes, setRestantes] = useState<Record<string, number>>({});
+  const [cantidadesReversar, setCantidadesReversar] = useState<Record<string, string>>({});
+  const [motivoReverso, setMotivoReverso] = useState('');
+  const [reversando, setReversando] = useState(false);
+
+  const abrirReversar = async () => {
+    if (!comprobante?.remoteId) return;
+    setShowReversar(true);
+    setMotivoReverso('');
+    setCargandoRestantes(true);
+    try {
+      const yaReversado = await ventasRepo.getCantidadesReversadas(comprobante.remoteId);
+      const defaults: Record<string, string> = {};
+      const restantesPorLinea: Record<string, number> = {};
+      for (const it of comprobante.items) {
+        if (!it.remoteId) continue;
+        const restante = it.cantidad - (yaReversado[it.remoteId] ?? 0);
+        restantesPorLinea[it.remoteId] = restante;
+        if (restante > 0) defaults[it.remoteId] = String(restante);
+      }
+      setRestantes(restantesPorLinea);
+      setCantidadesReversar(defaults);
+    } catch (e) {
+      console.warn('[ComprobanteModal] getCantidadesReversadas', e);
+      Alert.alert('Reversar', 'No se pudo calcular lo pendiente de reversar.');
+      setShowReversar(false);
+    } finally {
+      setCargandoRestantes(false);
+    }
+  };
+
+  const confirmarReversar = async () => {
+    if (!comprobante?.remoteId || !accessToken) return;
+    const lineas = Object.entries(cantidadesReversar)
+      .map(([venta_linea_id, val]) => ({ venta_linea_id, cantidad: parseFloat(val.replace(',', '.')) }))
+      .filter((l) => Number.isFinite(l.cantidad) && l.cantidad > 0);
+    if (lineas.length === 0) {
+      Alert.alert('Reversar', 'Indicá al menos una cantidad a reversar.');
+      return;
+    }
+    setReversando(true);
+    try {
+      await reversarVenta(accessToken, comprobante.remoteId, lineas, motivoReverso.trim() || null);
+      setShowReversar(false);
+      onReversado?.();
+      onCerrar();
+      Alert.alert('Reversar', 'Venta reversada.');
+    } catch (e) {
+      const msg = e instanceof PulseAuthError ? e.message : 'No se pudo reversar la venta.';
+      Alert.alert('Reversar', msg);
+    } finally {
+      setReversando(false);
+    }
+  };
 
   const compartir = async () => {
     if (!comprobante) return;
@@ -148,7 +213,12 @@ export default function ComprobanteModal({ visible, comprobante, onCerrar }: Pro
             <Text style={styles.subtitle}>COMPROBANTE DE VENTA</Text>
             <Text style={styles.numero}>Nº {String(comprobante.id).padStart(6, '0')}</Text>
             <Text style={styles.fecha}>{formatFecha(comprobante.fecha)}</Text>
-            <Text style={styles.metodo}>Método de pago: {comprobante.metodo_pago}</Text>
+            <Text style={styles.metodo}>Método de pago: {comprobante.metodoPago}</Text>
+            {comprobante.reversaDeVentaId && (
+              <Text style={styles.reversoAviso}>
+                Reverso{comprobante.motivoReverso ? ` — ${comprobante.motivoReverso}` : ''}
+              </Text>
+            )}
 
             <View style={styles.table}>
               <View style={styles.tableHeader}>
@@ -188,6 +258,13 @@ export default function ComprobanteModal({ visible, comprobante, onCerrar }: Pro
             </View>
           </ScrollView>
 
+          {comprobante.remoteId && !comprobante.reversaDeVentaId && (
+            <TouchableOpacity style={styles.btnReversar} onPress={abrirReversar}>
+              <RotateCcw size={18} color={colors.naranja} />
+              <Text style={styles.btnReversarTexto}>Reversar venta</Text>
+            </TouchableOpacity>
+          )}
+
           <View style={styles.footer}>
             <TouchableOpacity
               style={[styles.btnImagen, capturando && styles.btnDisabled]}
@@ -213,6 +290,67 @@ export default function ComprobanteModal({ visible, comprobante, onCerrar }: Pro
           </View>
         </View>
       </View>
+
+      <Modal visible={showReversar} transparent animationType="fade" onRequestClose={() => setShowReversar(false)}>
+        <Pressable style={styles.overlay} onPress={() => setShowReversar(false)}>
+          <Pressable style={styles.reversarContent} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.header}>
+              <Text style={styles.title}>Reversar venta</Text>
+              <TouchableOpacity onPress={() => setShowReversar(false)} hitSlop={12}>
+                <X size={24} color={colors.texto} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.reversarHint}>
+              Se crea una venta compensatoria — esta queda en el historial y el stock se repone solo.
+            </Text>
+            {cargandoRestantes ? (
+              <ActivityIndicator size="small" color={colors.verde} style={styles.detalleLoaderReversar} />
+            ) : (
+              <ScrollView style={styles.reversarScroll}>
+                {comprobante.items
+                  .filter((it) => it.remoteId && (restantes[it.remoteId] ?? 0) > 0)
+                  .map((it, idx) => (
+                    <View key={idx} style={styles.reversarFila}>
+                      <View style={styles.reversarFilaInfo}>
+                        <Text style={styles.reversarFilaDesc} numberOfLines={1}>{it.descripcion}</Text>
+                        <Text style={styles.reversarFilaSub}>
+                          Vendido: {it.cantidad} · Pendiente: {restantes[it.remoteId!]}
+                        </Text>
+                      </View>
+                      <TextInput
+                        style={styles.reversarInput}
+                        value={cantidadesReversar[it.remoteId!] ?? ''}
+                        onChangeText={(v) => setCantidadesReversar((prev) => ({ ...prev, [it.remoteId!]: v }))}
+                        keyboardType="decimal-pad"
+                        placeholder="0"
+                        placeholderTextColor={colors.textoSuave}
+                      />
+                    </View>
+                  ))}
+              </ScrollView>
+            )}
+            <Text style={styles.modalCobroLabel}>Motivo (opcional)</Text>
+            <TextInput
+              style={styles.modalCobroInput}
+              value={motivoReverso}
+              onChangeText={setMotivoReverso}
+              placeholder="Ej: producto equivocado"
+              placeholderTextColor={colors.textoSuave}
+            />
+            <TouchableOpacity
+              style={[styles.btnConfirmarReverso, reversando && styles.btnDisabled]}
+              onPress={confirmarReversar}
+              disabled={reversando || cargandoRestantes}
+            >
+              {reversando ? (
+                <ActivityIndicator size="small" color={colors.onPrimario} />
+              ) : (
+                <Text style={styles.btnCompartirTexto}>Confirmar reverso</Text>
+              )}
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </Modal>
   );
 }
@@ -296,6 +434,105 @@ function createStyles(colors: ColorPalette) {
       color: colors.textoSuave,
       textAlign: 'center',
       marginBottom: 16,
+    },
+    reversoAviso: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.naranja,
+      textAlign: 'center',
+      marginTop: -8,
+      marginBottom: 12,
+    },
+    btnReversar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 12,
+      marginHorizontal: 16,
+      marginTop: 8,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.naranja,
+    },
+    btnReversarTexto: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.naranja,
+    },
+    reversarContent: {
+      backgroundColor: colors.superficie,
+      borderRadius: 16,
+      padding: 20,
+      borderWidth: 1,
+      borderColor: colors.borde,
+      maxHeight: '85%',
+    },
+    reversarHint: {
+      fontSize: 13,
+      color: colors.textoSuave,
+      marginBottom: 14,
+    },
+    detalleLoaderReversar: {
+      marginVertical: 24,
+    },
+    reversarScroll: {
+      maxHeight: 260,
+      marginBottom: 8,
+    },
+    reversarFila: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 8,
+    },
+    reversarFilaInfo: {
+      flex: 1,
+    },
+    reversarFilaDesc: {
+      fontSize: 14,
+      color: colors.texto,
+    },
+    reversarFilaSub: {
+      fontSize: 12,
+      color: colors.textoSuave,
+      marginTop: 2,
+    },
+    reversarInput: {
+      width: 64,
+      backgroundColor: colors.fondo,
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      fontSize: 15,
+      color: colors.texto,
+      borderWidth: 1,
+      borderColor: colors.borde,
+      textAlign: 'center',
+    },
+    modalCobroLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textoSuave,
+      marginBottom: 8,
+      marginTop: 8,
+    },
+    modalCobroInput: {
+      backgroundColor: colors.fondo,
+      borderRadius: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      fontSize: 15,
+      color: colors.texto,
+      borderWidth: 1,
+      borderColor: colors.borde,
+      marginBottom: 16,
+    },
+    btnConfirmarReverso: {
+      backgroundColor: colors.naranja,
+      borderRadius: 12,
+      paddingVertical: 14,
+      alignItems: 'center',
     },
     table: {
       borderWidth: 1,

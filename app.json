@@ -3,7 +3,7 @@
     "name": "Yapa",
     "slug": "Yapa",
     "scheme": "yapa",
-    "version": "1.0.2",
+    "version": "1.0.9",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -15,11 +15,15 @@
     },
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "2",
-      "bundleIdentifier": "com.stynger.Yapa"
+      "buildNumber": "9",
+      "bundleIdentifier": "com.stynger.Yapa",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Usa Face ID para desbloquear Yapa rápidamente.",
+        "NSPhotoLibraryUsageDescription": "Yapa necesita acceso a tus fotos para que puedas elegir el logo de tu negocio, tu foto de perfil o el comprobante de un pago a proveedor."
+      }
     },
     "android": {
-      "versionCode": 2,
+      "versionCode": 9,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -35,7 +39,14 @@
       "./plugins/withLocalProperties.js",
       "./plugins/withAndroidReleaseSigning.js",
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-local-authentication",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Yapa necesita acceso a tus fotos para que puedas elegir el logo de tu negocio, tu foto de perfil o el comprobante de un pago a proveedor."
+        }
+      ]
     ],
     "extra": {
       "eas": {
