@@ -15,6 +15,7 @@ export type VentaRemota = {
   cliente_id: string | null;
   vendedor_id: string | null;
   vendedor_email: string | null;
+  vendedor_nombre?: string | null;
   reversa_de_venta_id: string | null;
   motivo_reverso: string | null;
   created_at: string;

@@ -138,16 +138,16 @@ export const ventasRepo = {
 
   getDelDiaConId: async (
     fecha?: string
-  ): Promise<{ id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null }[]> => {
+  ): Promise<{ id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null; vendedor_nombre: string | null }[]> => {
     const dia = fecha ?? getFechaLocalYYYYMMDD();
     const tid = getCurrentTenantId();
     const rows = db.all(sql`
-      SELECT id, fecha, total, metodo_pago, vendedor_email
+      SELECT id, fecha, total, metodo_pago, vendedor_email, vendedor_nombre
       FROM ventas
       WHERE date(fecha) = ${dia} AND tenant_id = ${tid}
       ORDER BY fecha DESC
     `);
-    return rows as { id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null }[];
+    return rows as { id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null; vendedor_nombre: string | null }[];
   },
 
   getFiadasPorCliente: (

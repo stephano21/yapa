@@ -9,6 +9,8 @@ export type TeamUser = {
   id: string;
   email: string;
   email_confirmed: boolean;
+  /** Nombre para mostrar; null si no se cargó (mostrar el correo). */
+  full_name?: string | null;
   roles: string[];
   active: boolean;
   last_login_at: string | null;
@@ -82,11 +84,29 @@ export async function createTeamUser(
   accessToken: string,
   email: string,
   password: string,
-  role: TeamRole
+  role: TeamRole,
+  fullName: string | null = null
 ): Promise<TeamUser> {
   const body = await teamFetch('POST /v1/team/users', '/users', accessToken, {
     method: 'POST',
-    body: JSON.stringify({ email, password, role }),
+    body: JSON.stringify({ email, password, role, full_name: fullName }),
+  });
+  return body as TeamUser;
+}
+
+/**
+ * Edita nombre y/o rol de un miembro del equipo — exclusivo del Dueño. El backend responde 400
+ * (con el motivo en el mensaje) si el cambio dejaría el negocio sin ningún Dueño activo.
+ */
+export async function updateTeamUser(
+  accessToken: string,
+  userId: string,
+  fullName: string,
+  role: TeamRole
+): Promise<TeamUser> {
+  const body = await teamFetch(`PUT /v1/team/users/${userId}`, `/users/${userId}`, accessToken, {
+    method: 'PUT',
+    body: JSON.stringify({ full_name: fullName, role }),
   });
   return body as TeamUser;
 }

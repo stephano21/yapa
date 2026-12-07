@@ -34,6 +34,8 @@ export const ventas = sqliteTable('ventas', {
   clienteId: integer('cliente_id'),
   /** Quién la vendió — solo viene poblado cuando el pull no está acotado a un vendedor (Dueño). */
   vendedorEmail: text('vendedor_email'),
+  /** Nombre para mostrar del vendedor (mismas reglas que vendedorEmail); null si no tiene nombre cargado. */
+  vendedorNombre: text('vendedor_nombre'),
   /** No nulo = esta venta ES un reverso (viene de un pull, nunca se crea localmente con esto seteado). */
   reversaDeVentaId: text('reversa_de_venta_id'),
   motivoReverso: text('motivo_reverso'),

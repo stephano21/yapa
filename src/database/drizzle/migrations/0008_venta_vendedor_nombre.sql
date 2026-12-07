@@ -1,0 +1,1 @@
+ALTER TABLE `ventas` ADD `vendedor_nombre` text;

@@ -83,7 +83,7 @@ type ResumenBalance = {
   porMetodo: Record<string, number>;
   cantidadVentas: number;
   gananciaEstimada: number;
-  ventasDelDia: { id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null }[];
+  ventasDelDia: { id: number; fecha: string; total: number; metodo_pago: string; vendedor_email: string | null; vendedor_nombre: string | null }[];
   diasAnteriores: { fecha: string; totalVentas: number; cantidadVentas: number }[];
   clientesConDeuda: { id: number; nombre: string; deuda: number }[];
   /** Lo pagado a proveedores en el día: se resta del total vendido para el neto. */
@@ -427,8 +427,8 @@ export default function BalanceScreen() {
                 <Text style={styles.filaComprobanteHora}>
                   {formatHora(v.fecha)} · ${v.total.toFixed(2)} · {v.metodo_pago}
                 </Text>
-                {esDueno && v.vendedor_email && (
-                  <Text style={styles.filaComprobanteVendedor}>{v.vendedor_email}</Text>
+                {esDueno && (v.vendedor_nombre || v.vendedor_email) && (
+                  <Text style={styles.filaComprobanteVendedor}>{v.vendedor_nombre || v.vendedor_email}</Text>
                 )}
               </View>
             </TouchableOpacity>

@@ -1,10 +1,17 @@
 import { useCallback, useMemo, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Users, UserPlus, Mail, Lock } from 'lucide-react-native';
+import { Users, UserPlus, Mail, Lock, User } from 'lucide-react-native';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth, PulseAuthError } from '../context/AuthContext';
-import { listTeamUsers, createTeamUser, setTeamUserActive, type TeamRole, type TeamUser } from '../api/pulseTeam';
+import {
+  listTeamUsers,
+  createTeamUser,
+  setTeamUserActive,
+  updateTeamUser,
+  type TeamRole,
+  type TeamUser,
+} from '../api/pulseTeam';
 import type { ColorPalette } from '../theme';
 
 /** Validación básica de formato de email (UX; el servidor valida de verdad). */
@@ -15,6 +22,14 @@ function isValidEmail(value: string): boolean {
 const ROLE_LABELS: Record<TeamRole, string> = { Vendedor: 'Vendedor', Gerente: 'Gerente', Dueno: 'Dueño' };
 const ROLES: TeamRole[] = ['Vendedor', 'Gerente', 'Dueno'];
 
+function nombreVisible(u: TeamUser): string {
+  return u.full_name?.trim() || u.email;
+}
+
+function rolActual(u: TeamUser): TeamRole {
+  return ROLES.find((r) => u.roles.includes(r)) ?? 'Vendedor';
+}
+
 export default function EquipoSection() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -23,11 +38,16 @@ export default function EquipoSection() {
   const [usuarios, setUsuarios] = useState<TeamUser[] | null>(null);
   const [cargando, setCargando] = useState(false);
   const [mostrarForm, setMostrarForm] = useState(false);
+  const [nombre, setNombre] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rol, setRol] = useState<TeamRole>('Vendedor');
   const [enviando, setEnviando] = useState(false);
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
+  const [editando, setEditando] = useState<TeamUser | null>(null);
+  const [editNombre, setEditNombre] = useState('');
+  const [editRol, setEditRol] = useState<TeamRole>('Vendedor');
+  const [guardando, setGuardando] = useState(false);
 
   const cargar = useCallback(() => {
     if (!accessToken) return;
@@ -58,7 +78,8 @@ export default function EquipoSection() {
     }
     setEnviando(true);
     try {
-      await createTeamUser(accessToken, email.trim(), password, rol);
+      await createTeamUser(accessToken, email.trim(), password, rol, nombre.trim() || null);
+      setNombre('');
       setEmail('');
       setPassword('');
       setRol('Vendedor');
@@ -71,13 +92,36 @@ export default function EquipoSection() {
     } finally {
       setEnviando(false);
     }
-  }, [accessToken, email, password, rol, cargar]);
+  }, [accessToken, nombre, email, password, rol, cargar]);
+
+  const abrirEdicion = useCallback((u: TeamUser) => {
+    setEditando(u);
+    setEditNombre(u.full_name ?? '');
+    setEditRol(rolActual(u));
+    setMostrarForm(false);
+  }, []);
+
+  const onGuardarEdicion = useCallback(async () => {
+    if (!accessToken || !editando) return;
+    setGuardando(true);
+    try {
+      await updateTeamUser(accessToken, editando.id, editNombre.trim(), editRol);
+      setEditando(null);
+      cargar();
+    } catch (e) {
+      const msg = e instanceof PulseAuthError ? e.message : 'Error inesperado';
+      Alert.alert('Editar usuario', msg);
+    } finally {
+      setGuardando(false);
+    }
+  }, [accessToken, editando, editNombre, editRol, cargar]);
 
   const onTocarUsuario = useCallback(
     (u: TeamUser) => {
       if (!accessToken || !esDueno) return;
-      Alert.alert(u.email, u.active ? 'Desactivar el acceso de este usuario' : 'Activar el acceso de este usuario', [
+      Alert.alert(nombreVisible(u), u.email, [
         { text: 'Cancelar', style: 'cancel' },
+        { text: 'Editar nombre y rol', onPress: () => abrirEdicion(u) },
         {
           text: u.active ? 'Desactivar' : 'Activar',
           style: u.active ? 'destructive' : 'default',
@@ -96,7 +140,7 @@ export default function EquipoSection() {
         },
       ]);
     },
-    [accessToken, esDueno, cargar]
+    [accessToken, esDueno, cargar, abrirEdicion]
   );
 
   if (!accessToken) return null;
@@ -127,9 +171,10 @@ export default function EquipoSection() {
               >
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.itemEmail, { color: colors.texto }]} numberOfLines={1}>
-                    {u.email}
+                    {nombreVisible(u)}
                   </Text>
-                  <Text style={[styles.itemDetalle, { color: colors.textoSuave }]}>
+                  <Text style={[styles.itemDetalle, { color: colors.textoSuave }]} numberOfLines={1}>
+                    {u.full_name?.trim() ? `${u.email} · ` : ''}
                     {rolLabel} · {u.active ? 'Activo' : 'Inactivo'}
                   </Text>
                 </View>
@@ -140,9 +185,76 @@ export default function EquipoSection() {
         </View>
       )}
 
+      {esDueno && editando && (
+        <View style={styles.form}>
+          <Text style={[styles.formTitle, { color: colors.texto }]} numberOfLines={1}>
+            Editar {editando.email}
+          </Text>
+          <View style={[styles.inputRow, { borderColor: colors.borde, backgroundColor: colors.fondo }]}>
+            <User size={18} color={colors.textoSuave} />
+            <TextInput
+              style={[styles.inputField, { color: colors.texto }]}
+              placeholder="Nombre (ej. Juan Pérez)"
+              placeholderTextColor={colors.textoSuave}
+              maxLength={120}
+              value={editNombre}
+              onChangeText={setEditNombre}
+            />
+          </View>
+          <View style={styles.roleRow}>
+            {ROLES.map((r) => (
+              <Pressable
+                key={r}
+                onPress={() => setEditRol(r)}
+                style={[
+                  styles.roleChip,
+                  { borderColor: colors.borde },
+                  editRol === r && { borderColor: colors.verde, backgroundColor: colors.verde + '22' },
+                ]}
+              >
+                <Text style={[styles.roleChipText, { color: editRol === r ? colors.verde : colors.textoSuave }]}>{ROLE_LABELS[r]}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Pressable
+            style={({ pressed }) => [
+              styles.btnPrimary,
+              { backgroundColor: colors.verde, opacity: pressed || guardando ? 0.85 : 1 },
+            ]}
+            disabled={guardando}
+            onPress={() => void onGuardarEdicion()}
+          >
+            {guardando ? (
+              <ActivityIndicator color={colors.onPrimario} />
+            ) : (
+              <Text style={[styles.btnPrimaryText, { color: colors.onPrimario }]}>Guardar cambios</Text>
+            )}
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.btnSecondary, { borderColor: colors.borde, opacity: pressed ? 0.8 : 1, marginTop: 8 }]}
+            disabled={guardando}
+            onPress={() => setEditando(null)}
+          >
+            <Text style={[styles.btnSecondaryText, { color: colors.texto }]}>Cancelar</Text>
+          </Pressable>
+        </View>
+      )}
+
       {esDueno &&
+        !editando &&
         (mostrarForm ? (
           <View style={styles.form}>
+            <View style={[styles.inputRow, { borderColor: colors.borde, backgroundColor: colors.fondo }]}>
+              <User size={18} color={colors.textoSuave} />
+              <TextInput
+                style={[styles.inputField, { color: colors.texto }]}
+                placeholder="Nombre (ej. Juan Pérez)"
+                placeholderTextColor={colors.textoSuave}
+                maxLength={120}
+                value={nombre}
+                onChangeText={setNombre}
+              />
+            </View>
             <View style={[styles.inputRow, { borderColor: colors.borde, backgroundColor: colors.fondo }]}>
               <Mail size={18} color={colors.textoSuave} />
               <TextInput
@@ -262,6 +374,11 @@ function createStyles(colors: ColorPalette) {
     },
     form: {
       marginTop: 4,
+    },
+    formTitle: {
+      fontSize: 14,
+      fontWeight: '600',
+      marginBottom: 10,
     },
     roleRow: {
       flexDirection: 'row',

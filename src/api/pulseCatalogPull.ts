@@ -86,6 +86,8 @@ type PulledVenta = {
   estado: string;
   cliente_id: string | null;
   vendedor_email: string | null;
+  /** Backends anteriores no lo mandan. */
+  vendedor_nombre?: string | null;
   reversa_de_venta_id: string | null;
   motivo_reverso: string | null;
   caja_sesion_id?: string | null;
@@ -419,8 +421,16 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
   const existing = await db.select().from(ventas).where(and(eq(ventas.remoteId, item.id), eq(ventas.tenantId, tid))).then((r) => r[0] ?? null);
   if (existing) {
     // No se re-edita una venta ya conocida, pero sí se completa el remote_id de sus líneas si
-    // faltaba (venta creada en este dispositivo antes de que el push lo devolviera).
+    // faltaba (venta creada en este dispositivo antes de que el push lo devolviera), y la
+    // atribución (nombre del vendedor) si cambió o no la teníamos.
     await backfillLineaRemoteIds(existing.id, item.lineas);
+    const nombre = item.vendedor_nombre ?? null;
+    if (item.vendedor_email && (existing.vendedorNombre !== nombre || existing.vendedorEmail !== item.vendedor_email)) {
+      await db
+        .update(ventas)
+        .set({ vendedorEmail: item.vendedor_email, vendedorNombre: nombre })
+        .where(eq(ventas.id, existing.id));
+    }
     return;
   }
 
@@ -436,6 +446,7 @@ async function upsertVenta(item: PulledVenta): Promise<void> {
       estado: item.estado,
       clienteId: clienteLocalId,
       vendedorEmail: item.vendedor_email,
+      vendedorNombre: item.vendedor_nombre ?? null,
       reversaDeVentaId: item.reversa_de_venta_id,
       motivoReverso: item.motivo_reverso,
       cajaSesionId: await cajasRepo.findLocalIdByRemote(item.caja_sesion_id),
